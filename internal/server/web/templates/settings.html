@@ -66,7 +66,7 @@
         <div class="field"><label>Email</label><input class="input" type="email" x-model="inv.email" required placeholder="name@example.com"></div>
         <div class="field"><label>Name <span class="muted small">(optional)</span></label><input class="input" x-model="inv.name" maxlength="100"></div>
         <div class="field"><label>Role</label>
-          <select class="select" x-model="inv.role"><option value="viewer">Viewer: can look, can't change anything</option><option value="member">Member: installs, updates and removes apps</option><option value="admin">Admin: everything, incl. settings, users and machines</option></select>
+          <select class="select" x-model="inv.role"><option value="viewer">Viewer: can look, can't change anything</option><option value="member">Member: installs, updates and removes apps (installs run as root: only invite people you trust)</option><option value="admin">Admin: everything, incl. settings, users and machines</option></select>
         </div>
       </div>
       <div class="row mt"><span class="spacer"></span><button class="btn primary" :disabled="inviting"><span class="spinner" x-show="inviting" x-cloak></span>{{template "i-plus"}}Send invite</button></div>
@@ -98,7 +98,7 @@
       </table>
     </div>
     <div class="card pad small dim">
-      <b>Viewers</b> see everything but change nothing. <b>Members</b> also install, update, roll back and remove apps. <b>Admins</b> also change settings, machines and users.
+      <b>Viewers</b> see everything but change nothing. <b>Members</b> also install, update, roll back and remove apps. Installing runs the app's own code as root on the machine, so only make someone a member if you'd trust them with that. Only admins can set commands (post-install, update command, compose override). <b>Admins</b> also change settings, machines and users.
     </div>
   </div>
   {{end}}

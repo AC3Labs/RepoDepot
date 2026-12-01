@@ -475,6 +475,10 @@ func (s *Server) apiInstall(w http.ResponseWriter, r *http.Request) {
 	if req.Method == spec.MethodRelease {
 		req.Track = "release"
 	}
+	if msg := commandOptionsDenied(userFrom(r), AppOptions{}, req.Options); msg != "" {
+		jsonError(w, 403, msg)
+		return
+	}
 	repo, err := s.gh.Repo(r.Context(), req.Repo, s.gh.minutes("cache_repo_minutes"))
 	if err != nil {
 		jsonError(w, 502, err.Error())
@@ -793,6 +797,10 @@ func (s *Server) apiAppSettings(w http.ResponseWriter, r *http.Request) {
 	body.Options.UpdateCommand = strings.TrimSpace(body.Options.UpdateCommand)
 	if a.Method != MethodTrack {
 		body.Options.UpdateCommand = ""
+	}
+	if msg := commandOptionsDenied(userFrom(r), a.Options, body.Options); msg != "" {
+		jsonError(w, 403, msg)
+		return
 	}
 	if p := body.Options.IgnoreVersions; p != "" {
 		if _, err := regexp.Compile(p); err != nil || len(p) > 200 {
@@ -1151,4 +1159,24 @@ func (s *Server) agentDownload(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", `attachment; filename="`+file+`"`)
 	http.ServeFile(w, r, p)
+}
+
+// commandOptionsDenied stops a non-admin from adding or changing the options
+// that are commands the agent runs as root: the post-install command, a tracked
+// app's update command and the compose override. Members can still install,
+// update and remove apps, and keep whatever an admin set.
+func commandOptionsDenied(u *User, before, after AppOptions) string {
+	if u != nil && u.IsAdmin() {
+		return ""
+	}
+	same := func(a, b string) bool { return strings.TrimSpace(a) == strings.TrimSpace(b) }
+	switch {
+	case !same(before.PostInstall, after.PostInstall):
+		return "Only an admin can set the command that runs after install: it runs as root on the machine."
+	case !same(before.UpdateCommand, after.UpdateCommand):
+		return "Only an admin can set an update command: it runs as root on the machine."
+	case !same(before.ComposeOverride, after.ComposeOverride):
+		return "Only an admin can set a compose override: it can give the app full access to the machine."
+	}
+	return ""
 }

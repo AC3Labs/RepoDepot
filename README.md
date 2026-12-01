@@ -28,7 +28,7 @@ it updated, from one fast web app.
 - **Notifications** via [ntfy](https://ntfy.sh), email, or a webhook
   (Discord, Slack or JSON): "Update for X", with an **Update now** button
   that works from your phone (a signed one-update link that expires after 7 days).
-- **Users:** invite people by email as admins, members (install and update)
+- **Users:** invite people by email as admins, members (install and update; installs run the app's code as root, so members must be trusted; only admins can set post-install/update commands or a compose override)
   or viewers (look only). Forgotten passwords are reset by email. An audit log
   shows who changed what.
 - **Your stars:** browse the repos you've starred on GitHub and install from there.

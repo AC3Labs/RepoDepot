@@ -2,6 +2,20 @@
 
 Versioned as `release.feature.fix.patch`.
 
+## [0.6.2.0] - 2026-12-01
+
+Security fix from the 2026-12-01 audit.
+
+### Fixed
+- Members could type the commands the agent runs as root (the post-install
+  command, a tracked app's update command and the compose override), which
+  gave them a root shell on every machine. Only admins can set or change
+  them now (403 for anyone else); members can still install, update and
+  remove apps and keep what an admin set. Test: TestOnlyAdminsSetCommands.
+- The Member role now says plainly, on the invite form, on Settings and in
+  the README, that installing runs the app's own code as root, so members
+  must be people you'd trust with that.
+
 ## [0.6.1.0] - 2026-10-21
 
 First public release, on GitHub at AC3Labs/RepoDepot.
