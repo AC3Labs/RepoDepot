@@ -610,9 +610,9 @@ function machinesPage(list, port, welcome, version, updateCmds) {
       try {
         const r = await api("POST", "/api/machines" + (this.form.id ? "/" + this.form.id : ""), this.form);
         if (this.form.id) {
-          const i = this.list.findIndex(x => x.id === this.form.id); this.list[i] = r.machine; this.dlg = false; toast("Saved"); this.check(r.machine);
+          const i = this.list.findIndex(x => x.id === this.form.id); this.list[i] = r.machine; this.dlg = false; toast("Saved"); this.check(this.list[i]);
         } else {
-          this.list.push(r.machine); this.cmds = r.commands; this.created = true; this.waitOnline(r.machine);
+          this.list.push(r.machine); this.cmds = r.commands; this.created = true; this.waitOnline(this.list[this.list.length - 1]);
         }
       } catch (e) { toast(e.message, "bad"); }
       this.saving = false;

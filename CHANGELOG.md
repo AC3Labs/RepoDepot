@@ -2,6 +2,14 @@
 
 Versioned as `release.feature.fix.patch`.
 
+## [0.7.1.1] - 2026-12-29
+
+### Fixed
+- **Add to My Depot**, **Link it** (Find apps) and **Update agent** (Machines)
+  were greyed out and couldn't be pressed.
+- A newly added or edited machine's card didn't update until the page was
+  reloaded.
+
 ## [0.7.1.0] - 2026-12-29
 
 Security and reliability fixes from a full audit. Updating is recommended.

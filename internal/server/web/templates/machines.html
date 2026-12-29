@@ -38,7 +38,7 @@
         <div class="tiny" x-show="msg[m.id]" x-cloak :style="msgBad[m.id] ? 'color:var(--bad)' : 'color:var(--ok)'" x-text="msg[m.id]"></div>
         <div class="foot">
           <span class="spacer"></span>
-          <button class="btn sm primary need-admin" x-show="upd[m.id] && upd[m.id].can_push" @click="updateAgent(m)" :disabled="updating[m.id]"><span class="spinner" x-show="updating[m.id]"></span><span x-show="!updating[m.id]">{{template "i-up"}}</span><span x-text="updating[m.id] ? 'Updating…' : 'Update agent'"></span></button>
+          <button class="btn sm primary need-admin" x-show="upd[m.id] && upd[m.id].can_push" @click="updateAgent(m)" :disabled="!!updating[m.id]"><span class="spinner" x-show="updating[m.id]"></span><span x-show="!updating[m.id]">{{template "i-up"}}</span><span x-text="updating[m.id] ? 'Updating…' : 'Update agent'"></span></button>
           <button class="btn sm" @click="check(m)">{{template "i-refresh"}}Check</button>
           <button class="btn sm need-admin" x-show="m.docker && can(m,'manage')" @click="openScan(m)">Find apps</button>
           <button class="btn sm need-admin" @click="openEdit(m)">Edit</button>
@@ -60,12 +60,12 @@
             <div class="row"><b class="grow truncate" x-text="f.name"></b><span class="pill" :class="f.state==='running'?'ok':(f.state==='failing'?'bad':'muted')" x-text="title(f.state)"></span></div>
             <div class="tiny muted wrap-any" x-text="f.images.join(', ')"></div>
             <div x-show="f.app_id && !f.linkable" class="small mt-s"><a :href="'/apps/'+f.app_id">Already in your depot</a></div>
-            <div x-show="f.app_id && f.linkable" class="row mt-s"><span class="small grow">In your depot, added by hand: <a :href="'/apps/'+f.app_id" x-text="f.repo"></a></span><button class="btn sm primary" @click="adopt(f)" :disabled="f.adding">Link it</button></div>
+            <div x-show="f.app_id && f.linkable" class="row mt-s"><span class="small grow">In your depot, added by hand: <a :href="'/apps/'+f.app_id" x-text="f.repo"></a></span><button class="btn sm primary" @click="adopt(f)" :disabled="!!f.adding">Link it</button></div>
             <div x-show="!f.app_id" class="form-grid mt-s">
               <div class="field"><label>GitHub repo</label><input class="input mono" x-model="f.repo" placeholder="owner/name"></div>
               <div class="field"><label>Version running now</label><input class="input mono" x-model="f.version" placeholder="v1.2.3"></div>
             </div>
-            <div x-show="!f.app_id" class="row mt-s"><span class="spacer"></span><button class="btn sm primary" @click="adopt(f)" :disabled="!f.repo || !f.version || f.adding">Add to My Depot</button></div>
+            <div x-show="!f.app_id" class="row mt-s"><span class="spacer"></span><button class="btn sm primary" @click="adopt(f)" :disabled="!f.repo || !f.version || !!f.adding">Add to My Depot</button></div>
           </div>
         </template>
       </div>
