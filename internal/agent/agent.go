@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -77,6 +78,8 @@ type Agent struct {
 	cfg  *Config
 	jobs *jobBook
 	srv  *http.Server
+	// of the certificate being served, for /api/identity
+	fingerprint string
 }
 
 func New(cfg *Config) *Agent {
@@ -92,7 +95,7 @@ func New(cfg *Config) *Agent {
 	mux.HandleFunc("GET /api/scan", a.handleScan)
 	mux.HandleFunc("POST /api/ports", a.handlePorts)
 	mux.HandleFunc("GET /api/snapshots", a.handleSnapshots)
-	a.srv = &http.Server{Addr: cfg.Listen, Handler: a.auth(mux), ReadHeaderTimeout: 10 * time.Second}
+	a.srv = &http.Server{Addr: cfg.Listen, Handler: a.route(a.auth(mux)), ReadHeaderTimeout: 10 * time.Second}
 	return a
 }
 
@@ -107,16 +110,26 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.srv.Shutdown(c)
 	}()
 	log.Printf("The Repo Depot agent %s listening on %s (apps in %s)", Version, a.cfg.Listen, a.cfg.AppsDir)
-	var err error
-	if a.cfg.Cert != "" && a.cfg.Key != "" {
-		err = a.srv.ListenAndServeTLS(a.cfg.Cert, a.cfg.Key)
-	} else {
-		err = a.srv.ListenAndServe()
+	l, err := net.Listen("tcp", a.cfg.Listen)
+	if err != nil {
+		return err
 	}
+	err = a.Serve(l)
 	if errors.Is(err, http.ErrServerClosed) {
 		return nil
 	}
 	return err
+}
+
+// route lets the server check who it is talking to before it sends the token.
+func (a *Agent) route(authed http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/identity" {
+			a.handleIdentity(w, r)
+			return
+		}
+		authed.ServeHTTP(w, r)
+	})
 }
 
 func (a *Agent) auth(next http.Handler) http.Handler {
@@ -172,11 +185,11 @@ func (a *Agent) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]string{"message": err.Error()})
 		return
 	}
-	if a.jobs.busy(j.App) {
+	st, ok := a.jobs.start(j.App, func(l *jobLog) (string, error) { return a.run(context.Background(), &j, l) })
+	if !ok {
 		writeJSON(w, 409, map[string]string{"message": j.App + " already has a job running on this machine."})
 		return
 	}
-	st := a.jobs.start(j.App, func(l *jobLog) (string, error) { return a.run(context.Background(), &j, l) })
 	writeJSON(w, 202, st)
 }
 
@@ -229,7 +242,7 @@ func (a *Agent) validate(j *spec.Job) error {
 		return fmt.Errorf("install folder %q must be an absolute path", j.Dir)
 	}
 	j.Dir = filepath.Clean(j.Dir)
-	if isRootish(j.Dir) {
+	if isRootish(j.Dir) || isSystemDir(j.Dir) {
 		return fmt.Errorf("refusing to install into %s", j.Dir)
 	}
 	if j.Action != spec.ActionUninstall && j.Action != spec.ActionRestore && j.Method != spec.MethodCommand {
@@ -260,6 +273,28 @@ func validAppName(s string) bool {
 		}
 	}
 	return true
+}
+
+// isSystemDir refuses folders inside the operating system's own trees,
+// where unpacked files would change how the machine runs.
+func isSystemDir(dir string) bool {
+	d := strings.TrimRight(filepath.ToSlash(dir), "/") + "/"
+	if runtime.GOOS == "windows" {
+		d = strings.ToLower(d)
+		for _, bad := range []string{":/windows/", ":/programdata/repodepot/"} {
+			if i := strings.Index(d, bad); i == 1 {
+				return true
+			}
+		}
+		return false
+	}
+	for _, bad := range []string{"/bin/", "/sbin/", "/lib/", "/lib32/", "/lib64/", "/boot/", "/etc/", "/proc/", "/sys/", "/dev/", "/run/",
+		"/usr/", "/var/lib/", "/var/run/", "/var/spool/", "/root/.ssh/"} {
+		if strings.HasPrefix(d, bad) {
+			return true
+		}
+	}
+	return strings.Contains(d, "/.ssh/")
 }
 
 // isRootish refuses folders whose removal would be a disaster.

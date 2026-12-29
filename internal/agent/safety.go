@@ -33,8 +33,14 @@ func (a *Agent) snapshotDir(app string) string {
 func (a *Agent) installSafely(ctx context.Context, j *spec.Job, l *jobLog) (string, error) {
 	old := readManifest(j.Dir)
 	var snap *spec.Snapshot
+	// Looked at before anything is stopped, to tell a crash from a one-off job.
+	wasRunning := false
+	if j.Action == spec.ActionUpdate && j.HealthSeconds > 0 && old != nil && old.Project != "" {
+		s, _ := a.state(ctx, target{project: old.Project})
+		wasRunning = s == spec.RunRunning
+	}
 	// Packages change files all over the system; a folder can't undo that.
-	if j.Action == spec.ActionUpdate && j.SnapshotKeep > 0 && old != nil && !old.Removed && old.Package == "" {
+	if j.Action == spec.ActionUpdate && j.SnapshotKeep > 0 && old != nil && !old.Removed && !old.Partial && old.Package == "" {
 		var err error
 		if snap, err = a.takeSnapshot(ctx, j, l, old); err != nil {
 			a.startAgain(ctx, l, old)
@@ -43,7 +49,7 @@ func (a *Agent) installSafely(ctx context.Context, j *spec.Job, l *jobLog) (stri
 	}
 	location, err := a.install(ctx, j, l)
 	if err == nil {
-		err = a.checkHealth(ctx, j, l)
+		err = a.checkHealth(ctx, j, l, wasRunning)
 	}
 	if err != nil && snap != nil {
 		l.Printf("✗ %v", err)
@@ -61,7 +67,7 @@ func (a *Agent) installSafely(ctx context.Context, j *spec.Job, l *jobLog) (stri
 
 // checkHealth watches what was just started until the time is up, failing
 // as soon as something crashes.
-func (a *Agent) checkHealth(ctx context.Context, j *spec.Job, l *jobLog) error {
+func (a *Agent) checkHealth(ctx context.Context, j *spec.Job, l *jobLog, wasRunning bool) error {
 	m := readManifest(j.Dir)
 	if j.HealthSeconds <= 0 || m == nil || (m.Project == "" && m.Service == "") {
 		return nil
@@ -94,6 +100,10 @@ func (a *Agent) checkHealth(ctx context.Context, j *spec.Job, l *jobLog) error {
 				l.Printf("It's still starting; its own health check hasn't passed yet")
 			case state == spec.RunStopped && t.service != "":
 				return errors.New("it didn't stay up: the service stopped")
+			case state == spec.RunStopped && wasRunning:
+				return errors.New("it didn't stay up: it was running before the update and every container has stopped")
+			case state == spec.RunStopped:
+				l.Printf("Its containers have finished and stopped")
 			default:
 				l.Printf("✓ Still up")
 			}

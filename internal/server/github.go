@@ -367,7 +367,11 @@ func validSlugPart(s string) bool {
 
 func (g *GitHub) Repo(ctx context.Context, full string, ttl time.Duration) (*Repo, error) {
 	r := &Repo{}
-	return r, g.getJSON(ctx, "/repos/"+full, ttl, r)
+	err := g.getJSON(ctx, "/repos/"+full, ttl, r)
+	if !isWebAddress(r.Homepage) {
+		r.Homepage = "" // shown as a link; never a javascript: one
+	}
+	return r, err
 }
 
 // Readme returns GitHub's own rendering of the README (already sanitised

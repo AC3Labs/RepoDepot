@@ -60,6 +60,7 @@ type Server struct {
 	tmpl     map[string]*template.Template
 	limiter  *loginLimiter
 	mine     mineState
+	jobMu    sync.Mutex   // starting a job: check and record together
 	seenBase atomic.Value // the address the app was last opened at, for links
 	static   http.Handler
 }
@@ -109,6 +110,8 @@ func (s *Server) Run(ctx context.Context) error {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	a := s.requireAuth
+	// These forms have no session yet, so no CSRF token.
+	own := func(h http.HandlerFunc) http.Handler { return http.NewCrossOriginProtection().Handler(h) }
 
 	mux.HandleFunc("GET /static/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
@@ -122,16 +125,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "ok") })
 
 	mux.HandleFunc("GET /setup", s.showSetup)
-	mux.HandleFunc("POST /setup", s.doSetup)
+	mux.Handle("POST /setup", own(s.doSetup))
 	mux.HandleFunc("GET /login", s.showLogin)
-	mux.HandleFunc("POST /login", s.doLogin)
+	mux.Handle("POST /login", own(s.doLogin))
 	mux.HandleFunc("POST /logout", a(s.doLogout))
 	mux.HandleFunc("GET /invite/{token}", s.showInvite)
-	mux.HandleFunc("POST /invite/{token}", s.doInvite)
+	mux.Handle("POST /invite/{token}", own(s.doInvite))
 	mux.HandleFunc("GET /forgot", s.showForgot)
-	mux.HandleFunc("POST /forgot", s.doForgot)
+	mux.Handle("POST /forgot", own(s.doForgot))
 	mux.HandleFunc("GET /reset/{token}", s.showReset)
-	mux.HandleFunc("POST /reset/{token}", s.doReset)
+	mux.Handle("POST /reset/{token}", own(s.doReset))
 
 	// Pages: everyone signed in can look; what they can change depends on
 	// their role (admin, member, viewer), checked again by each API call.
@@ -219,14 +222,13 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 		if !strings.HasPrefix(r.URL.Path, "/static/") && !strings.HasPrefix(r.URL.Path, "/logos/") {
 			h.Set("Cache-Control", "no-store")
 		}
-		if r.Host != "" && !strings.HasPrefix(r.URL.Path, "/hook/") && !strings.HasPrefix(r.URL.Path, "/agent/") {
-			scheme := "http"
-			if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
-				scheme = "https"
-			}
-			s.seenBase.Store(scheme + "://" + r.Host)
-		}
 		r = s.loadSession(r)
+		// Only someone signed in gets to say what this app's address is:
+		// it goes into emailed and notification links.
+		if userFrom(r) != nil && r.Host != "" {
+			s.seenBase.Store(requestBase(r))
+		}
+		h.Set("Content-Security-Policy", contentPolicy)
 		if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") && compressible(r.URL.Path) {
 			h.Set("Content-Encoding", "gzip")
 			h.Add("Vary", "Accept-Encoding")
@@ -237,6 +239,19 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// Alpine builds its expressions at run time, hence unsafe-eval; READMEs
+// show images from anywhere.
+const contentPolicy = "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; " +
+	"img-src 'self' data: http: https:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+
+func requestBase(r *http.Request) string {
+	scheme := "http"
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host
 }
 
 func compressible(p string) bool {
@@ -268,10 +283,32 @@ func jsonError(w http.ResponseWriter, status int, msg string) {
 
 func urlQuery(s string) string { return url.QueryEscape(s) }
 
-func clientIP(r *http.Request) string {
+// clientIP is who is asking: the connection's address, or what a proxy
+// named in Settings → Security says it is.
+func (s *Server) clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	trusted := func(a string) bool {
+		ip := net.ParseIP(a)
+		for _, t := range strings.FieldsFunc(s.settings.Get("trusted_proxies"), func(c rune) bool { return c == ',' || c == ' ' }) {
+			if _, n, err := net.ParseCIDR(t); err == nil && ip != nil && n.Contains(ip) {
+				return true
+			}
+			if p := net.ParseIP(t); p != nil && p.Equal(ip) {
+				return true
+			}
+		}
+		return false
+	}
+	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	for i := len(hops) - 1; i >= 0 && trusted(host); i-- {
+		if h := strings.TrimSpace(hops[i]); net.ParseIP(h) != nil {
+			host = h
+		} else {
+			break
+		}
 	}
 	return host
 }

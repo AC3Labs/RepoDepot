@@ -28,8 +28,8 @@ it updated, from one fast web app.
 - **Notifications** via [ntfy](https://ntfy.sh), email, or a webhook
   (Discord, Slack or JSON): "Update for X", with an **Update now** button
   that works from your phone (a signed one-update link that expires after 7 days).
-- **Users:** invite people by email as admins, members (install and update; installs run the app's code as root, so members must be trusted; only admins can set post-install/update commands or a compose override)
-  or viewers (look only). Forgotten passwords are reset by email. An audit log
+- **Users:** invite people by email as admins, members (install and update; installs run the app's code as root, so members must be trusted; only admins can set commands, a compose file or override, the service program or the install folder)
+  or viewers (look only; no passwords, commands or private repos). Forgotten passwords are reset by email. An audit log
   shows who changed what.
 - **Your stars:** browse the repos you've starred on GitHub and install from there.
 - **Backups:** a daily copy of the database, kept for as many days as you choose,
@@ -75,7 +75,16 @@ curl -fsSL http://<server>:8470/agent/install.sh | sudo sh -s -- --token <token>
 
 The agent listens on port 8471 and runs as root/Administrator, because
 installing software needs it. Only the server, holding the machine's token,
-can give it jobs.
+can give it jobs, and the token lets it run anything, so keep it secret.
+
+The server talks to agents over TLS. An agent proves it holds the token by
+signing its certificate's fingerprint, the server then accepts only that
+certificate, and nothing secret is sent before that. No certificates to set up.
+
+The web page itself and the installer are served as plain HTTP. On a network
+you don't fully trust, put The Repo Depot behind an HTTPS reverse proxy, set
+the public address to the `https://` one, and list the proxy under
+Settings → Security.
 
 ### Updating agents
 
@@ -91,8 +100,7 @@ one beside it as `.old`. It refuses while it's in the middle of a job.
 Agents only install an update signed with The Repo Depot's release key
 (Ed25519; the public half is built into the agent, the private half is a
 GitHub Actions secret, used only by the release build), and never an older
-version. So a machine's token
-alone can't make an agent run a program of someone's choosing.
+version. So a stolen token can't be used to replace the agent itself.
 
 Agents older than 0.5.0.0 can't update themselves: run the install command
 once more on each (no token needed, it keeps its settings; the Machines page

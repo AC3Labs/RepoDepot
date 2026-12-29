@@ -26,7 +26,7 @@
         <div class="row wrap" style="gap:6px">
           <span class="chip" x-show="m.os" x-text="osName(m.os)+' · '+m.arch"></span>
           <span class="chip" x-show="m.docker">{{template "i-docker"}}Docker</span>
-          <span class="chip" x-show="m.agent_version" x-text="'Agent '+m.agent_version"></span>
+          <span class="chip" x-show="m.agent_version" x-text="'Agent '+m.agent_version"></span><span class="chip" x-show="m.agent_version" x-text="m.encrypted ? 'Encrypted' : 'Not encrypted: update the agent'"></span>
           <span class="chip" x-show="upd[m.id] && upd[m.id].to" style="color:var(--warn)" x-text="'Agent '+(upd[m.id]||{}).to+' available'"></span>
           <span class="chip" x-show="m.os && !m.admin" style="color:var(--warn)">Not admin</span>
         </div>
@@ -59,7 +59,8 @@
           <div class="card pad">
             <div class="row"><b class="grow truncate" x-text="f.name"></b><span class="pill" :class="f.state==='running'?'ok':(f.state==='failing'?'bad':'muted')" x-text="title(f.state)"></span></div>
             <div class="tiny muted wrap-any" x-text="f.images.join(', ')"></div>
-            <div x-show="f.app_id" class="small mt-s"><a :href="'/apps/'+f.app_id">Already in your depot</a></div>
+            <div x-show="f.app_id && !f.linkable" class="small mt-s"><a :href="'/apps/'+f.app_id">Already in your depot</a></div>
+            <div x-show="f.app_id && f.linkable" class="row mt-s"><span class="small grow">In your depot, added by hand: <a :href="'/apps/'+f.app_id" x-text="f.repo"></a></span><button class="btn sm primary" @click="adopt(f)" :disabled="f.adding">Link it</button></div>
             <div x-show="!f.app_id" class="form-grid mt-s">
               <div class="field"><label>GitHub repo</label><input class="input mono" x-model="f.repo" placeholder="owner/name"></div>
               <div class="field"><label>Version running now</label><input class="input mono" x-model="f.version" placeholder="v1.2.3"></div>
@@ -80,7 +81,6 @@
           <div class="field"><label>Address</label><input class="input" x-model="form.host" placeholder="192.168.1.10"><span class="help">IP address or hostname.</span></div>
           <div class="field"><label>Agent port</label><input class="input" type="number" x-model.number="form.port"></div>
         </div>
-        <label class="switch"><input type="checkbox" x-model="form.use_tls"><span class="track"></span><span>The agent uses HTTPS</span></label>
         <div class="field" x-show="form.id"><label>Token</label><input class="input mono" x-model="form.token" placeholder="unchanged"><span class="help">Leave empty to keep it. <a href="#" @click.prevent="newToken()">Make a new one</a> (then re-run the install command on the machine).</span></div>
         <div class="notice bad" x-show="form.id && form.apps===0" style="align-items:center">{{template "i-trash"}}<div class="grow small">No apps on this machine.</div><button class="btn sm danger" @click="remove()">Delete machine</button></div>
       </div>

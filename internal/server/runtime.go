@@ -105,7 +105,7 @@ func (s *Server) managed(w http.ResponseWriter, r *http.Request) (*App, *Machine
 // slowAgent is the agent with time for a restart or a scan.
 func (s *Server) slowAgent(m *Machine) *AgentClient {
 	c := s.agent(m)
-	c.client.Timeout = 150 * time.Second
+	c.timeout = 150 * time.Second
 	return c
 }
 
@@ -211,15 +211,13 @@ func (s *Server) apiRestore(w http.ResponseWriter, r *http.Request) {
 		label = shortSHA(snap.Ref)
 	}
 	j := &spec.Job{Action: spec.ActionRestore, Method: a.Method, App: a.Slug, Repo: a.Repo, Dir: a.Dir, Ref: snap.Ref, Snapshot: snap.ID}
-	res, err := s.store.db.Exec(`INSERT INTO jobs (app_id, app_label, machine_id, machine_label, action, ref, target, status, started_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?)`,
-		a.ID, a.Repo, m.ID, m.Name, spec.ActionRestore, label, snap.Ref, userFrom(r).Label(), nowDB())
+	id, err := s.addJob(a.ID, a.Repo, m, spec.ActionRestore, label, snap.Ref, userFrom(r).Label(), "updating")
 	if err != nil {
-		jsonError(w, 500, err.Error())
+		jsonError(w, 409, err.Error())
 		return
 	}
-	id, _ := res.LastInsertId()
 	// Don't let automatic updates put straight back what was just undone.
-	s.store.db.Exec(`UPDATE apps SET status = 'updating', skipped_ref = CASE WHEN latest_ref != ? THEN latest_ref ELSE skipped_ref END, updated_at = ? WHERE id = ?`, snap.Ref, nowDB(), a.ID)
+	s.store.db.Exec(`UPDATE apps SET skipped_ref = CASE WHEN latest_ref != ? THEN latest_ref ELSE skipped_ref END, updated_at = ? WHERE id = ?`, snap.Ref, nowDB(), a.ID)
 	s.event(r, "Restored a snapshot", a.Repo+" on "+a.MachineName+" to "+label)
 	go s.runJob(id, a.ID, m, j, label)
 	writeJSON(w, 200, map[string]any{"job_id": id})
@@ -261,8 +259,12 @@ func (s *Server) apiPorts(w http.ResponseWriter, r *http.Request) {
 
 type foundView struct {
 	spec.Found
-	AppID int64 `json:"app_id"` // already in the depot
+	AppID    int64 `json:"app_id"`   // already in the depot
+	Linkable bool  `json:"linkable"` // added by hand, not yet tied to what's running
 }
+
+// unlinked: added by hand, so its status and controls don't work yet.
+func unlinked(a *App) bool { return a.Method == MethodTrack && !watchable(a) }
 
 func (s *Server) apiScan(w http.ResponseWriter, r *http.Request) {
 	m := s.machineFromPath(w, r)
@@ -284,8 +286,14 @@ func (s *Server) apiScan(w http.ResponseWriter, r *http.Request) {
 			}
 			o := a.Options
 			if (f.Project != "" && o.ComposeProject == f.Project) || (f.Container != "" && o.Container == f.Container) ||
-				(f.Dir != "" && a.Dir == f.Dir) {
-				v.AppID = a.ID
+				(f.Dir != "" && a.Dir == f.Dir) || (unlinked(a) && f.Repo != "" && strings.EqualFold(a.Repo, f.Repo)) {
+				v.AppID, v.Linkable = a.ID, unlinked(a)
+				if v.Linkable {
+					v.Repo = a.Repo
+					if v.Version == "" {
+						v.Version = a.InstalledRef
+					}
+				}
 			}
 		}
 		out = append(out, v)
@@ -330,6 +338,12 @@ func (s *Server) apiAdopt(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	var link *App // an app added by hand that this is
+	for _, a := range apps {
+		if a.MachineID == m.ID && unlinked(a) && ((body.Dir != "" && a.Dir == body.Dir) || (link == nil && strings.EqualFold(a.Repo, full))) {
+			link = a
+		}
+	}
 	repo, err := s.gh.Repo(r.Context(), full, s.gh.minutes("cache_repo_minutes"))
 	if err != nil {
 		jsonError(w, 502, full+": "+err.Error())
@@ -347,6 +361,24 @@ func (s *Server) apiAdopt(w http.ResponseWriter, r *http.Request) {
 				version, label = rel.TagName, rel.TagName
 			}
 		}
+	}
+	if link != nil {
+		// Keep its settings; add only what says where it runs.
+		o := link.Options
+		o.ComposeProject, o.Container = body.Project, body.Container
+		s.store.saveOptions(link.ID, o)
+		dir := link.Dir
+		if dir == "" {
+			dir = body.Dir
+		}
+		if version != link.InstalledRef {
+			s.store.db.Exec(`UPDATE apps SET installed_ref = ?, installed_label = ?, installed_at = ?, notified_ref = '' WHERE id = ?`, version, label, nowDB(), link.ID)
+		}
+		s.store.db.Exec(`UPDATE apps SET dir = ?, location = ?, updated_at = ? WHERE id = ?`, dir, dir, nowDB(), link.ID)
+		s.event(r, "Linked an app", link.Repo+" on "+m.Name)
+		go s.checkApps(context.Background())
+		writeJSON(w, 200, map[string]any{"app_id": link.ID})
+		return
 	}
 	raw, _ := json.Marshal(AppOptions{ComposeProject: body.Project, Container: body.Container, Private: repo.Private})
 	slug := s.store.slugFor(m.ID, repo.Name)

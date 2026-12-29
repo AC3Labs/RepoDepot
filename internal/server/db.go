@@ -83,6 +83,9 @@ var migrations = []string{
 	ALTER TABLE apps ADD COLUMN run_state TEXT NOT NULL DEFAULT '';
 	ALTER TABLE apps ADD COLUMN run_detail TEXT NOT NULL DEFAULT '';
 	CREATE TABLE mine_repos (full_name TEXT PRIMARY KEY, data TEXT NOT NULL, checked_at TEXT NOT NULL);`,
+	// 0.7.1: agents are talked to over TLS.
+	`ALTER TABLE machines ADD COLUMN cert_pin TEXT NOT NULL DEFAULT '';
+	ALTER TABLE machines ADD COLUMN require_tls INTEGER NOT NULL DEFAULT 0;`,
 }
 
 func openStore(path string) (*Store, error) {

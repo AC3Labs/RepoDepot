@@ -21,8 +21,8 @@ import (
 // POST /api/self-update: the server sends a new agent program as the body.
 // The agent only installs it if it's signed with The Repo Depot's release
 // key (the public half is below; the private half never leaves the build
-// machine), so the agent token alone can't make an agent run a program of
-// someone's choosing. It must also be newer, match its checksum, and run
+// machine), so a stolen token can't replace the agent itself. (The token does
+// allow jobs that run commands as root, so it must stay secret.) It must also be newer, match its checksum, and run
 // here (`version`) — Windows Smart App Control blocks unsigned programs it
 // hasn't seen. Then the agent swaps it in and exits, and its service
 // (systemd Restart=always, or the Windows service's restart on failure)

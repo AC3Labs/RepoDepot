@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
@@ -158,6 +159,9 @@ func extract(archive, kind, dest, stripTop string) error {
 		if out, err := exec.Command("tar", "-xJf", archive, "-C", tmp).CombinedOutput(); err != nil {
 			return fmt.Errorf("tar -xJf: %v: %s", err, out)
 		}
+		if err := dropEscapingLinks(tmp); err != nil {
+			return err
+		}
 		return moveTree(tmp, dest, stripTop)
 	default:
 		f, err := os.Open(archive)
@@ -227,11 +231,19 @@ func extractTar(r io.Reader, dest, stripTop, archive, kind string) error {
 		}
 		strip = top
 	}
+	// Everything is written through root, which refuses any path that would
+	// leave dest, however many links it goes through.
+	root, err := os.OpenRoot(dest)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	var links []string
 	tr := tar.NewReader(r)
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			return nil
+			return removeEscaping(root, links)
 		}
 		if err != nil {
 			return err
@@ -243,30 +255,83 @@ func extractTar(r io.Reader, dest, stripTop, archive, kind string) error {
 		if !ok {
 			continue
 		}
-		p, err := safeJoin(dest, name)
+		rel, err := entryPath(dest, name)
 		if err != nil {
 			return err
 		}
+		if rel == "" {
+			continue
+		}
 		switch h.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(p, 0o755); err != nil {
-				return err
+			if err := root.MkdirAll(rel, 0o755); err != nil {
+				return outside(name, err)
 			}
 		case tar.TypeReg:
-			if err := writeFile(p, tr, os.FileMode(h.Mode)&0o777); err != nil {
-				return err
+			if err := writeFile(root, rel, tr, os.FileMode(h.Mode)&0o777); err != nil {
+				return outside(name, err)
 			}
 		case tar.TypeSymlink:
 			// Only links that stay inside the folder.
-			target := filepath.Join(filepath.Dir(p), filepath.FromSlash(h.Linkname))
+			target := filepath.Join(dest, filepath.Dir(rel), filepath.FromSlash(h.Linkname))
 			if filepath.IsAbs(h.Linkname) || (target != dest && !strings.HasPrefix(target, dest+string(filepath.Separator))) {
 				continue
 			}
-			os.Remove(p)
-			os.MkdirAll(filepath.Dir(p), 0o755)
-			os.Symlink(h.Linkname, p)
+			root.Remove(rel)
+			if err := root.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
+				return outside(name, err)
+			}
+			if root.Symlink(h.Linkname, rel) == nil {
+				links = append(links, rel)
+			}
 		}
 	}
+}
+
+// entryPath is an archive entry's path below dest, "" for dest itself.
+func entryPath(dest, name string) (string, error) {
+	p, err := safeJoin(dest, name)
+	if err != nil || p == filepath.Clean(dest) {
+		return "", err
+	}
+	return filepath.Rel(dest, p)
+}
+
+func outside(name string, err error) error {
+	return fmt.Errorf("couldn't unpack %q: %w", name, err)
+}
+
+// removeEscaping takes away links that lead out of the folder once every
+// link they go through exists.
+func removeEscaping(root *os.Root, links []string) error {
+	for _, l := range links {
+		if _, err := root.Stat(l); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			if err := root.Remove(l); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// dropEscapingLinks does the same for a folder another program unpacked.
+func dropEscapingLinks(dir string) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	var links []string
+	if err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.Type()&fs.ModeSymlink != 0 {
+			rel, _ := filepath.Rel(dir, p)
+			links = append(links, rel)
+		}
+		return err
+	}); err != nil {
+		return err
+	}
+	return removeEscaping(root, links)
 }
 
 // tarTopFolder reports whether every entry sits under one top folder.
@@ -344,18 +409,26 @@ func extractZip(archive, dest, stripTop string) error {
 		}
 		strip = singleTop(names)
 	}
+	root, err := os.OpenRoot(dest)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	for _, f := range zr.File {
 		name, ok := stripName(f.Name, strip)
 		if !ok {
 			continue
 		}
-		p, err := safeJoin(dest, name)
+		rel, err := entryPath(dest, name)
 		if err != nil {
 			return err
 		}
+		if rel == "" {
+			continue
+		}
 		if f.FileInfo().IsDir() {
-			if err := os.MkdirAll(p, 0o755); err != nil {
-				return err
+			if err := root.MkdirAll(rel, 0o755); err != nil {
+				return outside(name, err)
 			}
 			continue
 		}
@@ -370,7 +443,7 @@ func extractZip(archive, dest, stripTop string) error {
 		if mode == 0 {
 			mode = 0o644
 		}
-		err = writeFile(p, rc, mode)
+		err = writeFile(root, rel, rc, mode)
 		rc.Close()
 		if err != nil {
 			return err
@@ -379,15 +452,19 @@ func extractZip(archive, dest, stripTop string) error {
 	return nil
 }
 
-func writeFile(p string, r io.Reader, mode os.FileMode) error {
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+func writeFile(root *os.Root, p string, r io.Reader, mode os.FileMode) error {
+	// The folder's own record of what is installed isn't the archive's to set.
+	if p == ".repodepot.json" {
+		return nil
+	}
+	if err := root.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		return err
 	}
 	if mode&0o200 == 0 {
 		mode |= 0o200 // owner must be able to replace it on the next update
 	}
-	os.Remove(p) // a running program can be replaced, not overwritten (Linux)
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	root.Remove(p) // a running program can be replaced, not overwritten (Linux)
+	f, err := root.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
 	if err != nil {
 		return err
 	}

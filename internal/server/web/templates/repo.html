@@ -92,8 +92,10 @@
   </div>
 
   <!-- Install dialog -->
-  <div class="overlay" x-show="dlg" x-cloak x-transition.opacity @keydown.escape.window="dlg=false">
-    <div class="modal wide" @click.outside="dlg=false" x-show="dlg" x-transition>
+  <div class="overlay" x-show="dlg" x-cloak x-transition.opacity @click.self="dlg=false" @keydown.escape.window="dlg=false">
+    <!-- Built when opened: before that there is no form for it to show. -->
+    <template x-if="dlg">
+    <div class="modal wide">
       <div class="modal-head">
         <img class="logo s" :src="logo" alt="" width="36" height="36">
         <div class="grow"><h2>Install <span x-text="name"></span></h2><div class="tiny muted" x-text="owner+'/'+name"></div></div>
@@ -159,7 +161,7 @@
                 </div>
               </template>
               <template x-if="!info.inspect.compose_files || !info.inspect.compose_files.length">
-                <div class="field"><label>Compose file</label><textarea class="textarea" style="min-height:170px" x-model="form.options.generated_compose"></textarea><span class="help">This repo has only a Dockerfile, so The Repo Depot writes this compose file. Add the ports and volumes the app needs.</span></div>
+                <div class="field"><label>Compose file</label><textarea class="textarea" style="min-height:170px" x-model="form.options.generated_compose" :readonly="!isAdmin"></textarea><span class="help">This repo has only a Dockerfile, so The Repo Depot writes this compose file. Add the ports and volumes the app needs.</span></div>
               </template>
               <div class="field"><label>Changes to the compose file <span class="muted small">(optional)</span></label><textarea class="textarea" x-model="form.options.compose_override" placeholder="services:&#10;  app:&#10;    ports:&#10;      - &quot;8085:80&quot;"></textarea><span class="help">Merged on top of the project's file (a compose override), so updates keep your changes. Use it to change ports, volumes or environment.</span></div>
               <template x-if="envFields.length">
@@ -197,7 +199,7 @@
           <template x-if="form.method!=='compose' && form.method!=='track'">
             <div class="col">
               <label class="switch"><input type="checkbox" x-model="form.options.service"><span class="track"></span><span>Run it as a service <span class="muted small">(starts at boot, restarts if it stops)</span></span></label>
-              <div class="form-grid" x-show="form.options.service">
+              <div class="form-grid need-admin" x-show="form.options.service">
                 <div class="field"><label>Program</label><input class="input" x-model="form.options.service_exec" placeholder="auto"><span class="help">"auto" finds the program named like the repo.</span></div>
                 <div class="field"><label>Arguments</label><input class="input" x-model="form.options.service_args" placeholder="serve --port 8080"></div>
               </div>
@@ -222,7 +224,7 @@
                 </div>
               </div>
               <template x-for="m in fits.filter(f=>form.machines.includes(f.id) && form.method!=='track')" :key="'d'+m.id">
-                <div class="field"><label x-text="'Folder on '+m.name"></label><input class="input mono" x-model="form.dirs[m.id]"></div>
+                <div class="field need-admin"><label x-text="'Folder on '+m.name"></label><input class="input mono" x-model="form.dirs[m.id]"></div>
               </template>
               <div class="field" x-show="form.method!=='source' && form.method!=='track'"><label>Command after install <span class="muted small">(optional)</span></label><input class="input mono" x-model="form.options.post_install" placeholder=""></div>
               <label class="switch" x-show="form.method!=='track'"><input type="checkbox" x-model="form.auto_update"><span class="track"></span><span>Install updates automatically</span></label>
@@ -241,6 +243,7 @@
         </button>
       </div>
     </div>
+    </template>
   </div>
 </div>
 {{end}}

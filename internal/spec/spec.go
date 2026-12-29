@@ -127,6 +127,8 @@ type Manifest struct {
 	// Removed is set when the app was uninstalled but its data was kept;
 	// the folder is still The Repo Depot's to delete later.
 	Removed bool `json:"removed,omitempty"`
+	// Partial marks a folder claimed by an install that hasn't finished.
+	Partial bool `json:"partial,omitempty"`
 }
 
 // Run states an agent reports for an app.

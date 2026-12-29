@@ -2,6 +2,38 @@
 
 Versioned as `release.feature.fix.patch`.
 
+## [0.7.1.0] - 2026-12-29
+
+Security and reliability fixes from a full audit. Updating is recommended.
+
+### Security
+- Members could get root on a machine by sending their own compose file or
+  choosing a service's program and arguments. Both are now admin-only.
+- Members could install into system folders. Only admins pick the folder, and
+  agents refuse system folders and folders that already hold other files.
+- Viewers could read apps' `.env` values and, with a GitHub token, files from
+  private repos.
+- Server and agents now talk over TLS, with the agent proving it holds the
+  token before the server sends it.
+- A crafted archive could write outside the install folder.
+- Emailed and notification links could be pointed at another address when no
+  public address was set.
+- The GitHub token is only sent to machines for private repos.
+- Go 1.27.5 and current `golang.org/x` modules (8 known vulnerabilities).
+- Failed sign-ins lock per account and address; reverse proxies can be named.
+- Content-Security-Policy, cross-site protection on the sign-in forms, web
+  addresses limited to http and https, and the Linux
+  installer opens the agent's port to local networks only.
+
+### Fixed
+- Uninstalling while Docker wasn't answering reported success and left the
+  containers running.
+- An update whose containers all stopped was reported as still up.
+- Two clicks at once could start two jobs for one app.
+- An app added by hand can now be linked to what's running (Find apps).
+- Passwords containing `'` or `$` were changed by the setup form.
+- Errors in the browser console when opening the install dialog.
+
 ## [0.7.0.0] - 2026-12-29
 
 Looking after apps once they're installed, and your own GitHub.

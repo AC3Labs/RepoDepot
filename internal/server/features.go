@@ -60,6 +60,10 @@ func (s *Server) apiVersions(w http.ResponseWriter, r *http.Request) {
 	if a == nil {
 		return
 	}
+	if s.hidden(r, a.Repo) {
+		jsonError(w, 404, hiddenMsg)
+		return
+	}
 	repo, err := s.gh.Repo(r.Context(), a.Repo, s.gh.minutes("cache_repo_minutes"))
 	if err != nil {
 		jsonError(w, 502, err.Error())
@@ -148,6 +152,10 @@ func (s *Server) apiChanges(w http.ResponseWriter, r *http.Request) {
 	if a == nil {
 		return
 	}
+	if s.hidden(r, a.Repo) {
+		jsonError(w, 404, hiddenMsg)
+		return
+	}
 	if !a.NewerKnown() {
 		writeJSON(w, 200, map[string]any{"releases": []change{}, "commits": []commitLine{}})
 		return
@@ -213,7 +221,7 @@ func (s *Server) apiStarred(w http.ResponseWriter, r *http.Request) {
 	}
 	installed := s.installedCounts()
 	items := make([]searchItem, 0, len(repos))
-	for _, rp := range repos {
+	for _, rp := range visibleRepos(userFrom(r), repos) {
 		items = append(items, toSearchItem(rp, installed))
 	}
 	writeJSON(w, 200, map[string]any{"total": len(items), "items": items, "more": len(repos) == 100})

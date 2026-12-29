@@ -80,13 +80,23 @@ func (b *jobBook) busy(app string) bool {
 	return false
 }
 
-func (b *jobBook) start(app string, fn func(*jobLog) (string, error)) spec.JobState {
+// start runs fn as app's job. false when it already has one running.
+func (b *jobBook) start(app string, fn func(*jobLog) (string, error)) (spec.JobState, bool) {
 	id := make([]byte, 12)
 	rand.Read(id)
 	j := &job{app: app, log: &jobLog{}, state: spec.JobState{
 		ID: hex.EncodeToString(id), Status: "running", Started: time.Now().UTC().Format(time.RFC3339),
 	}}
 	b.mu.Lock()
+	for _, other := range b.jobs {
+		other.mu.Lock()
+		running := other.app == app && other.state.Status == "running"
+		other.mu.Unlock()
+		if running {
+			b.mu.Unlock()
+			return spec.JobState{}, false
+		}
+	}
 	b.jobs[j.state.ID] = j
 	b.keep = append(b.keep, j.state.ID)
 	for len(b.keep) > 200 { // forget the oldest finished jobs
@@ -118,7 +128,7 @@ func (b *jobBook) start(app string, fn func(*jobLog) (string, error)) spec.JobSt
 		j.log.Printf("✓ Finished")
 		j.state.Status = "done"
 	}()
-	return j.snapshot()
+	return j.snapshot(), true
 }
 
 func (j *job) snapshot() spec.JobState {

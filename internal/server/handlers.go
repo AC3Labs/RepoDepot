@@ -56,9 +56,7 @@ func (s *Server) doSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.settings.Get("public_url") == "" {
-		if b, ok := s.seenBase.Load().(string); ok {
-			s.settings.Set("public_url", b)
-		}
+		s.settings.Set("public_url", requestBase(r))
 	}
 	s.newSession(w, r, id)
 	http.Redirect(w, r, "/machines?welcome=1", http.StatusSeeOther)
@@ -84,19 +82,22 @@ func safeNext(n string) string {
 }
 
 func (s *Server) doLogin(w http.ResponseWriter, r *http.Request) {
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	email, next := r.FormValue("email"), safeNext(r.FormValue("next"))
-	if s.limiter.blocked(ip, s.settings.Int("login_attempts")) {
+	account := ip + "|" + strings.ToLower(strings.TrimSpace(email))
+	max := s.settings.Int("login_attempts")
+	if s.limiter.blocked(account, max) || s.limiter.blocked(ip, max*10) {
 		s.render(w, r, 429, "login", "Sign in", "", map[string]any{"Error": "Too many wrong passwords. Try again in 15 minutes.", "Email": email, "Next": next, "Reset": s.resetEnabled()})
 		return
 	}
 	id, ok := s.checkLogin(email, r.FormValue("password"))
 	if !ok {
+		s.limiter.failed(account)
 		s.limiter.failed(ip)
 		s.render(w, r, 422, "login", "Sign in", "", map[string]any{"Error": "That email and password don't match.", "Email": email, "Next": next, "Reset": s.resetEnabled()})
 		return
 	}
-	s.limiter.reset(ip)
+	s.limiter.reset(account)
 	s.newSession(w, r, id)
 	http.Redirect(w, r, next, http.StatusSeeOther)
 }
@@ -120,8 +121,13 @@ type appView struct {
 	InstalledAgo    string `json:"installed_ago"`
 }
 
-func (s *Server) viewApp(a *App) appView {
+func (s *Server) viewApp(u *User, a *App) appView {
 	v := appView{App: a, Name: a.Name(), Owner: a.Owner(), UpdateAvailable: a.UpdateAvailable(), CanUpdate: a.CanUpdate(), CheckedAgo: ago(a.CheckedAt), InstalledAgo: ago(a.InstalledAt)}
+	if !u.Can(RoleMember) {
+		// Viewers can look, but not at passwords or commands.
+		o := &a.Options
+		o.Env, o.ComposeOverride, o.GeneratedCompose, o.PostInstall, o.UpdateCommand, o.ServiceArgs = "", "", "", "", "", ""
+	}
 	if a.Logo != "" {
 		v.LogoURL = "/logos/" + a.Logo
 	} else {
@@ -130,11 +136,48 @@ func (s *Server) viewApp(a *App) appView {
 	return v
 }
 
-func (s *Server) appViews() []appView {
+// jobsFor hides the commands in job logs from viewers.
+func jobsFor(u *User, jobs []Job) []Job {
+	if !u.Can(RoleMember) {
+		for i := range jobs {
+			jobs[i].Log = shellLine.ReplaceAllString(jobs[i].Log, "$$ (command hidden)")
+		}
+	}
+	return jobs
+}
+
+var shellLine = regexp.MustCompile(`(?m)^\$ (sh|powershell) .*$`)
+
+// hidden: a private repo, which only members and admins may look into with
+// the server's GitHub token. When that can't be told, it's hidden too.
+func (s *Server) hidden(r *http.Request, full string) bool {
+	if userFrom(r).Can(RoleMember) {
+		return false
+	}
+	repo, err := s.gh.Repo(r.Context(), full, s.gh.minutes("cache_repo_minutes"))
+	return err != nil || repo.Private
+}
+
+const hiddenMsg = "Not found on GitHub."
+
+func visibleRepos(u *User, repos []Repo) []Repo {
+	if u.Can(RoleMember) {
+		return repos
+	}
+	out := []Repo{}
+	for _, rp := range repos {
+		if !rp.Private {
+			out = append(out, rp)
+		}
+	}
+	return out
+}
+
+func (s *Server) appViews(u *User) []appView {
 	apps, _ := s.store.Apps()
 	out := make([]appView, 0, len(apps))
 	for _, a := range apps {
-		out = append(out, s.viewApp(a))
+		out = append(out, s.viewApp(u, a))
 	}
 	return out
 }
@@ -151,7 +194,7 @@ func (s *Server) machineViews() []*Machine {
 
 func (s *Server) pageDepot(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, 200, "depot", "My Depot", "depot", map[string]any{
-		"Apps": s.appViews(), "Machines": s.machineViews(), "View": s.settings.Get("depot_view"),
+		"Apps": s.appViews(userFrom(r)), "Machines": s.machineViews(), "View": s.settings.Get("depot_view"),
 		"LastCheck": s.checker.lastDone.Load(),
 	})
 }
@@ -189,7 +232,7 @@ func (s *Server) pageApp(w http.ResponseWriter, r *http.Request) {
 	if jobs == nil {
 		jobs = []Job{} // null would show a blank job
 	}
-	s.render(w, r, 200, "app", a.Name(), "depot", map[string]any{"App": s.viewApp(a), "Jobs": jobs})
+	s.render(w, r, 200, "app", a.Name(), "depot", map[string]any{"App": s.viewApp(userFrom(r), a), "Jobs": jobsFor(userFrom(r), jobs)})
 }
 
 func (s *Server) pageMachines(w http.ResponseWriter, r *http.Request) {
@@ -209,7 +252,7 @@ func (s *Server) pageActivity(w http.ResponseWriter, r *http.Request) {
 	if jobs == nil {
 		jobs = []Job{}
 	}
-	s.render(w, r, 200, "activity", "Activity", "activity", map[string]any{"Jobs": jobs, "Events": s.events(200)})
+	s.render(w, r, 200, "activity", "Activity", "activity", map[string]any{"Jobs": jobsFor(userFrom(r), jobs), "Events": s.events(200)})
 }
 
 type settingView struct {
@@ -282,7 +325,7 @@ func (s *Server) apiSearch(w http.ResponseWriter, r *http.Request) {
 	conv := func(rp Repo) searchItem { return toSearchItem(rp, installed) }
 	// A pasted link or owner/name goes straight to that repo.
 	if m := repoInput.FindStringSubmatch(q); m != nil && (strings.Contains(q, "github.com") || strings.Count(q, "/") == 1 && !strings.Contains(q, " ")) {
-		if rp, err := s.gh.Repo(r.Context(), m[1]+"/"+m[2], s.gh.minutes("cache_repo_minutes")); err == nil {
+		if rp, err := s.gh.Repo(r.Context(), m[1]+"/"+m[2], s.gh.minutes("cache_repo_minutes")); err == nil && (!rp.Private || userFrom(r).Can(RoleMember)) {
 			writeJSON(w, 200, map[string]any{"total": 1, "items": []searchItem{conv(*rp)}, "exact": rp.FullName})
 			return
 		}
@@ -300,7 +343,7 @@ func (s *Server) apiSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items := make([]searchItem, 0, len(res.Items))
-	for _, rp := range res.Items {
+	for _, rp := range visibleRepos(userFrom(r), res.Items) {
 		items = append(items, conv(rp))
 	}
 	writeJSON(w, 200, map[string]any{"total": res.Total, "items": items})
@@ -325,6 +368,10 @@ func (s *Server) apiInspect(w http.ResponseWriter, r *http.Request) {
 	full := r.PathValue("owner") + "/" + r.PathValue("name")
 	if _, _, ok := splitRepo(full); !ok {
 		jsonError(w, 400, "Not a repo name.")
+		return
+	}
+	if s.hidden(r, full) {
+		jsonError(w, 404, hiddenMsg)
 		return
 	}
 	in, err := s.inspect(r.Context(), full)
@@ -367,7 +414,7 @@ func (s *Server) apiInspect(w http.ResponseWriter, r *http.Request) {
 	installed, _ := s.store.AppsForRepo(full)
 	var inst []appView
 	for _, a := range installed {
-		inst = append(inst, s.viewApp(a))
+		inst = append(inst, s.viewApp(userFrom(r), a))
 	}
 	var allAssets []Asset
 	if in.Latest != nil {
@@ -390,6 +437,10 @@ func (s *Server) apiReadme(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, 400, "Not a repo name.")
 		return
 	}
+	if s.hidden(r, full) {
+		jsonError(w, 404, hiddenMsg)
+		return
+	}
 	raw, err := s.gh.Readme(r.Context(), full)
 	if err != nil {
 		jsonError(w, 502, err.Error())
@@ -404,6 +455,10 @@ func (s *Server) apiRepoFile(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Query().Get("path")
 	if _, _, ok := splitRepo(full); !ok || p == "" || strings.Contains(p, "..") {
 		jsonError(w, 400, "Bad request.")
+		return
+	}
+	if s.hidden(r, full) {
+		jsonError(w, 404, hiddenMsg)
 		return
 	}
 	text, err := s.gh.FileText(r.Context(), full, r.URL.Query().Get("ref"), p)
@@ -475,13 +530,19 @@ func (s *Server) apiInstall(w http.ResponseWriter, r *http.Request) {
 	if req.Method == spec.MethodRelease {
 		req.Track = "release"
 	}
-	if msg := commandOptionsDenied(userFrom(r), AppOptions{}, req.Options); msg != "" {
-		jsonError(w, 403, msg)
+	if msg := optionsProblem(req.Options); msg != "" {
+		jsonError(w, 422, msg)
 		return
 	}
 	repo, err := s.gh.Repo(r.Context(), req.Repo, s.gh.minutes("cache_repo_minutes"))
 	if err != nil {
 		jsonError(w, 502, err.Error())
+		return
+	}
+	// The one compose file anyone may send is the one written here.
+	standard := AppOptions{GeneratedCompose: generatedCompose(strings.ToLower(repo.Name))}
+	if msg := commandOptionsDenied(userFrom(r), standard, req.Options); msg != "" {
+		jsonError(w, 403, msg)
 		return
 	}
 	req.Options.Private = repo.Private
@@ -517,6 +578,11 @@ func (s *Server) apiInstall(w http.ResponseWriter, r *http.Request) {
 		}
 		slug := s.store.slugFor(m.ID, repo.Name)
 		dir := s.installDir(m, slug, req.Dirs[fmt.Sprint(mid)])
+		if !userFrom(r).IsAdmin() && dir != s.installDir(m, slug, "") {
+			res.Error = "Only an admin can choose the folder. Use " + s.installDir(m, slug, "") + "."
+			results = append(results, res)
+			continue
+		}
 		raw, _ := json.Marshal(opts)
 		id, err := s.store.exec(`INSERT INTO apps (repo, description, html_url, slug, machine_id, method, track, branch, dir, status, auto_update, notify, options, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'installing', ?, ?, ?, ?, ?)`,
@@ -627,7 +693,7 @@ func (s *Server) apiFindLogo(w http.ResponseWriter, r *http.Request) {
 // ---- API: installed apps ----
 
 func (s *Server) apiApps(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, map[string]any{"apps": s.appViews(), "checking": s.checker.running.Load(), "last_check": s.checker.lastDone.Load()})
+	writeJSON(w, 200, map[string]any{"apps": s.appViews(userFrom(r)), "checking": s.checker.running.Load(), "last_check": s.checker.lastDone.Load()})
 }
 
 func (s *Server) appFromPath(w http.ResponseWriter, r *http.Request) *App {
@@ -785,8 +851,8 @@ func (s *Server) apiAppSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	body.Options.Private = a.Options.Private
 	body.Options.ComposeProject, body.Options.Container = a.Options.ComposeProject, a.Options.Container
-	if u := strings.TrimSpace(body.Options.OpenURL); u != "" && !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
-		jsonError(w, 422, "The web address must start with http:// or https://.")
+	if msg := optionsProblem(body.Options); msg != "" {
+		jsonError(w, 422, msg)
 		return
 	}
 	switch body.Options.Prerelease {
@@ -802,6 +868,12 @@ func (s *Server) apiAppSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if msg := commandOptionsDenied(userFrom(r), a.Options, body.Options); msg != "" {
 		jsonError(w, 403, msg)
+		return
+	}
+	// Moving a tracked app moves where its update command runs.
+	if loc := strings.TrimSpace(body.Location); a.Method == MethodTrack && loc != "" && loc != a.Location && loc != a.Dir &&
+		body.Options.UpdateCommand != "" && !userFrom(r).IsAdmin() {
+		jsonError(w, 403, "Only an admin can move an app that has an update command: it runs as root in that folder.")
 		return
 	}
 	if p := body.Options.IgnoreVersions; p != "" {
@@ -847,7 +919,7 @@ func (s *Server) apiJobs(w http.ResponseWriter, r *http.Request) {
 	if jobs == nil {
 		jobs = []Job{}
 	}
-	writeJSON(w, 200, map[string]any{"jobs": jobs})
+	writeJSON(w, 200, map[string]any{"jobs": jobsFor(userFrom(r), jobs)})
 }
 
 func (s *Server) apiJob(w http.ResponseWriter, r *http.Request) {
@@ -857,7 +929,7 @@ func (s *Server) apiJob(w http.ResponseWriter, r *http.Request) {
 		jsonError(w, 404, "No such job.")
 		return
 	}
-	writeJSON(w, 200, j)
+	writeJSON(w, 200, jobsFor(userFrom(r), []Job{*j})[0])
 }
 
 // ---- API: machines ----
@@ -876,11 +948,10 @@ func (s *Server) installCommands(token string, port int) map[string]string {
 
 func (s *Server) apiSaveMachine(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Name   string `json:"name"`
-		Host   string `json:"host"`
-		Port   int    `json:"port"`
-		UseTLS bool   `json:"use_tls"`
-		Token  string `json:"token"`
+		Name  string `json:"name"`
+		Host  string `json:"host"`
+		Port  int    `json:"port"`
+		Token string `json:"token"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		jsonError(w, 400, "Invalid request.")
@@ -904,8 +975,9 @@ func (s *Server) apiSaveMachine(w http.ResponseWriter, r *http.Request) {
 			jsonError(w, 422, "The token must be at least 16 characters.")
 			return
 		}
-		id, err := s.store.exec(`INSERT INTO machines (name, host, port, token, use_tls, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-			body.Name, body.Host, body.Port, body.Token, body.UseTLS, nowDB())
+		// The install command gives it an agent that does TLS.
+		id, err := s.store.exec(`INSERT INTO machines (name, host, port, token, use_tls, require_tls, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)`,
+			body.Name, body.Host, body.Port, body.Token, false, nowDB())
 		if err != nil {
 			jsonError(w, 500, err.Error())
 			return
@@ -928,7 +1000,7 @@ func (s *Server) apiSaveMachine(w http.ResponseWriter, r *http.Request) {
 	if body.Token == "" {
 		body.Token = m.Token
 	}
-	s.store.db.Exec(`UPDATE machines SET name = ?, host = ?, port = ?, use_tls = ?, token = ? WHERE id = ?`, body.Name, body.Host, body.Port, body.UseTLS, body.Token, id)
+	s.store.db.Exec(`UPDATE machines SET name = ?, host = ?, port = ?, token = ?, cert_pin = '' WHERE id = ?`, body.Name, body.Host, body.Port, body.Token, id)
 	s.event(r, "Changed a machine", body.Name)
 	m, _ = s.store.Machine(id)
 	s.refreshMachine(r.Context(), m)
@@ -1163,6 +1235,22 @@ func (s *Server) agentDownload(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, p)
 }
 
+// optionsProblem checks the options anyone can get wrong, admins included.
+func optionsProblem(o AppOptions) string {
+	if u := strings.TrimSpace(o.OpenURL); u != "" && !isWebAddress(u) {
+		return "The web address must start with http:// or https://."
+	}
+	if strings.ContainsAny(o.ServiceExec+o.ServiceArgs, "\r\n\x00") {
+		return "The service's program and arguments must each be on one line."
+	}
+	return ""
+}
+
+func isWebAddress(u string) bool {
+	l := strings.ToLower(u)
+	return strings.HasPrefix(l, "http://") || strings.HasPrefix(l, "https://")
+}
+
 // commandOptionsDenied stops a non-admin from adding or changing the options
 // that are commands the agent runs as root: the post-install command, a tracked
 // app's update command and the compose override. Members can still install,
@@ -1172,7 +1260,17 @@ func commandOptionsDenied(u *User, before, after AppOptions) string {
 		return ""
 	}
 	same := func(a, b string) bool { return strings.TrimSpace(a) == strings.TrimSpace(b) }
+	program := func(v string) string {
+		if v = strings.TrimSpace(v); v == "auto" {
+			return ""
+		}
+		return v
+	}
 	switch {
+	case program(before.ServiceExec) != program(after.ServiceExec) || !same(before.ServiceArgs, after.ServiceArgs):
+		return "Only an admin can choose the service's program or arguments: it runs as root on the machine."
+	case strings.TrimSpace(after.GeneratedCompose) != "" && !same(before.GeneratedCompose, after.GeneratedCompose):
+		return "Only an admin can edit the compose file: it can give the app full access to the machine."
 	case !same(before.PostInstall, after.PostInstall):
 		return "Only an admin can set the command that runs after install: it runs as root on the machine."
 	case !same(before.UpdateCommand, after.UpdateCommand):

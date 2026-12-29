@@ -31,8 +31,6 @@ type target struct {
 	service   string // system service
 }
 
-func (t target) empty() bool { return t.project == "" && t.container == "" && t.service == "" }
-
 var dockerName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
 
 func (a *Agent) targetOf(r spec.AppRef) (target, error) {

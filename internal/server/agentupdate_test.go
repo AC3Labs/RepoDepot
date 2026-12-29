@@ -37,7 +37,12 @@ type updatableAgent struct {
 
 func newUpdatableAgent(t *testing.T, version string, pub ed25519.PublicKey, token string) *updatableAgent {
 	a := &updatableAgent{version: version, pub: pub}
-	a.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	a.srv = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/identity" {
+			fp := spec.Fingerprint(a.srv.Certificate().Raw)
+			json.NewEncoder(w).Encode(spec.Identity{Proof: spec.IdentityProof(token, r.URL.Query().Get("nonce"), fp)})
+			return
+		}
 		if r.Header.Get("Authorization") != "Bearer "+token {
 			w.WriteHeader(401)
 			return
@@ -73,6 +78,7 @@ func newUpdatableAgent(t *testing.T, version string, pub ed25519.PublicKey, toke
 			w.WriteHeader(404)
 		}
 	}))
+	a.srv.StartTLS()
 	t.Cleanup(a.srv.Close)
 	return a
 }
@@ -167,6 +173,7 @@ func TestAgentUpdatesFromTheMachinesPage(t *testing.T) {
 }
 
 func TestAgentsUpdateAutomatically(t *testing.T) {
+	agentTried.Clear() // so running the tests twice works
 	old := agentUpdatePoll
 	agentUpdatePoll = 20 * time.Millisecond
 	defer func() { agentUpdatePoll = old }()

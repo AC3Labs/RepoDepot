@@ -147,7 +147,7 @@
       </template>
       <template x-if="a.method==='compose'">
         <div class="col">
-          <div class="field" x-show="s.options.generated_compose"><label>Compose file</label><textarea class="textarea" style="min-height:160px" x-model="s.options.generated_compose"></textarea></div>
+          <div class="field" x-show="s.options.generated_compose"><label>Compose file</label><textarea class="textarea" style="min-height:160px" x-model="s.options.generated_compose" :readonly="!isAdmin"></textarea></div>
           <div class="field"><label>Changes to the compose file</label><textarea class="textarea" x-model="s.options.compose_override"></textarea></div>
           <div class="field"><label>.env</label><textarea class="textarea" style="min-height:80px" x-model="s.options.env"></textarea></div>
         </div>
@@ -156,7 +156,7 @@
       <template x-if="a.method!=='compose' && a.method!=='track'">
         <div class="col">
           <label class="switch"><input type="checkbox" x-model="s.options.service"><span class="track"></span><span>Run it as a service</span></label>
-          <div class="form-grid" x-show="s.options.service">
+          <div class="form-grid need-admin" x-show="s.options.service">
             <div class="field"><label>Program</label><input class="input" x-model="s.options.service_exec" placeholder="auto"></div>
             <div class="field"><label>Arguments</label><input class="input" x-model="s.options.service_args"></div>
           </div>

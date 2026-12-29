@@ -99,6 +99,7 @@ var settingDefs = []Setting{
 
 	{Key: "session_days", Section: "security", Label: "Stay signed in for (days)", Type: "int", Default: "30", Min: 1, Max: 365},
 	{Key: "login_attempts", Section: "security", Label: "Wrong passwords before a 15-minute lockout", Type: "int", Default: "5", Min: 3, Max: 50},
+	{Key: "trusted_proxies", Section: "security", Label: "Reverse proxy addresses", Help: "If The Repo Depot is behind a reverse proxy, its IP addresses or ranges (e.g. 172.18.0.0/16), so lockouts apply to the visitor rather than the proxy.", Type: "text"},
 	{Key: "invite_days", Section: "security", Label: "Invite links work for (days)", Type: "int", Default: "7", Min: 1, Max: 60},
 	{Key: "password_reset", Section: "security", Label: "\"Forgot password\" by email", Help: "Shows a reset link on the sign-in page when a mail server is set up. The emailed link works for one hour.", Type: "bool", Default: "true"},
 

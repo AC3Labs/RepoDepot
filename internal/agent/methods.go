@@ -36,10 +36,33 @@ func (a *Agent) run(ctx context.Context, j *spec.Job, l *jobLog) (string, error)
 	if j.Action == spec.ActionRestore {
 		return j.Dir, a.restore(ctx, j, l, j.Snapshot)
 	}
-	if err := os.MkdirAll(j.Dir, 0o755); err != nil {
+	if err := claimDir(j); err != nil {
 		return "", err
 	}
 	return a.installSafely(ctx, j, l)
+}
+
+// claimDir makes the install folder The Repo Depot's before anything is
+// written into it. A folder with other things in it is left alone, so an
+// install can't overwrite it and a later "delete data" can't wipe it.
+func claimDir(j *spec.Job) error {
+	if m := readManifest(j.Dir); m != nil {
+		if m.App != j.App || !strings.EqualFold(m.Repo, j.Repo) {
+			return fmt.Errorf("%s already holds %s; pick another folder", j.Dir, m.Repo)
+		}
+		return nil
+	}
+	entries, err := os.ReadDir(j.Dir)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if len(entries) > 0 {
+		return fmt.Errorf("%s already has files in it that The Repo Depot didn't put there, so nothing was changed; pick an empty folder", j.Dir)
+	}
+	if err := os.MkdirAll(j.Dir, 0o755); err != nil {
+		return err
+	}
+	return writeManifest(j.Dir, &spec.Manifest{App: j.App, Repo: j.Repo, Method: j.Method, Partial: true})
 }
 
 func (a *Agent) install(ctx context.Context, j *spec.Job, l *jobLog) (string, error) {
@@ -510,14 +533,19 @@ func (a *Agent) uninstall(ctx context.Context, j *spec.Job, l *jobLog) error {
 	case m.Removed:
 		// Already uninstalled earlier with its data kept; only the folder is left.
 	case m.Method == spec.MethodCompose:
-		if dockerUsable(ctx) {
-			args := append(composeArgs(m, j.Dir), "down", "--remove-orphans")
-			if j.RemoveData {
-				args = append(args, "--volumes", "--rmi", "local")
-			}
-			if err := runCmd(ctx, l, j.Dir, nil, "docker", args...); err != nil {
-				return err
-			}
+		if !dockerUsable(ctx) {
+			return errors.New("Docker isn't answering on this machine, so the containers couldn't be stopped; nothing was removed. Start Docker and try again")
+		}
+		args := composeArgs(m, j.Dir)
+		if m.Compose == "" { // the install failed part way
+			args = []string{"compose", "-p", composeProject(j.App)}
+		}
+		args = append(args, "down", "--remove-orphans")
+		if j.RemoveData {
+			args = append(args, "--volumes", "--rmi", "local")
+		}
+		if err := runCmd(ctx, l, j.Dir, nil, "docker", args...); err != nil {
+			return err
 		}
 	default:
 		if m.Service != "" {

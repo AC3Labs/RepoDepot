@@ -98,9 +98,7 @@ func TestSnapshotsRestoreAndControlsThroughTheServer(t *testing.T) {
 	s, b := signedIn(t, gh)
 	token := strings.Repeat("a", 32)
 	ag := agent.New(&agent.Config{Token: token, AppsDir: filepath.Join(t.TempDir(), "apps")})
-	agentSrv := httptest.NewServer(ag.Handler())
-	defer agentSrv.Close()
-	au, _ := url.Parse(agentSrv.URL)
+	au := serveAgent(t, ag)
 	port, _ := strconv.Atoi(au.Port())
 	var made struct{ Machine Machine }
 	b.call("POST", "/api/machines", map[string]any{"name": "Box", "host": au.Hostname(), "port": port, "token": token}, &made)

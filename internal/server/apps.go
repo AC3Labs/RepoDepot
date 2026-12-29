@@ -322,15 +322,33 @@ func (s *Server) startJob(ctx context.Context, app *App, action, ref string, rem
 		}
 	}
 	status := map[string]string{spec.ActionInstall: "installing", spec.ActionUpdate: "updating", spec.ActionUninstall: "uninstalling"}[action]
-	res, err := s.store.db.Exec(`INSERT INTO jobs (app_id, app_label, machine_id, machine_label, action, ref, target, status, started_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?)`,
-		app.ID, app.Repo, m.ID, m.Name, action, label, j.Ref, by, nowDB())
+	jobID, err := s.addJob(app.ID, app.Repo, m, action, label, j.Ref, by, status)
 	if err != nil {
 		return 0, err
 	}
-	jobID, _ := res.LastInsertId()
-	s.store.db.Exec(`UPDATE apps SET status = ?, updated_at = ? WHERE id = ?`, status, nowDB(), app.ID)
 	go s.runJob(jobID, app.ID, m, j, label)
 	return jobID, nil
+}
+
+// addJob records a new job and marks its app busy. Checked and written
+// under one lock, so two requests at once can't both start one.
+func (s *Server) addJob(appID int64, repo string, m *Machine, action, label, ref, by, status string) (int64, error) {
+	s.jobMu.Lock()
+	defer s.jobMu.Unlock()
+	var running int
+	if err := s.store.db.QueryRow(`SELECT count(*) FROM jobs WHERE app_id = ? AND status = 'running'`, appID).Scan(&running); err != nil {
+		return 0, err
+	}
+	if running > 0 {
+		return 0, errBusy
+	}
+	id, err := s.store.exec(`INSERT INTO jobs (app_id, app_label, machine_id, machine_label, action, ref, target, status, started_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, ?)`,
+		appID, repo, m.ID, m.Name, action, label, ref, by, nowDB())
+	if err != nil {
+		return 0, err
+	}
+	s.store.db.Exec(`UPDATE apps SET status = ?, updated_at = ? WHERE id = ?`, status, nowDB(), appID)
+	return id, nil
 }
 
 // targetFor resolves which version to install: a given ref, or the latest.
@@ -355,7 +373,10 @@ func (s *Server) targetFor(ctx context.Context, repo *Repo, app *App, ref string
 // how to set it up on this machine.
 func (s *Server) fillJob(ctx context.Context, j *spec.Job, app *App, repo *Repo, m *Machine, t *Target) error {
 	o := app.Options
-	j.Token = s.settings.Get("github_token")
+	if repo.Private {
+		// Public downloads need no token, so it isn't sent to the machine.
+		j.Token = s.settings.Get("github_token")
+	}
 	j.PostInstall = o.PostInstall
 	j.HealthSeconds = s.settings.Int("health_seconds")
 	if !o.NoSnapshot {

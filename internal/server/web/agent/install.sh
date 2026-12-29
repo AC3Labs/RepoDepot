@@ -88,7 +88,11 @@ systemctl enable repodepot-agent >/dev/null 2>&1
 systemctl restart repodepot-agent
 
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
-  ufw allow "$PORT/tcp" >/dev/null && echo "Opened port $PORT in ufw"
+  # Only from private addresses, never the whole internet.
+  for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10; do
+    ufw allow from "$net" to any port "$PORT" proto tcp >/dev/null
+  done
+  echo "Opened port $PORT in ufw to local networks"
 fi
 if command -v csf >/dev/null 2>&1; then
   echo "Note: this machine runs CSF. Allow TCP port $PORT in /etc/csf/csf.conf (TCP_IN) and run 'csf -r' if the server can't reach the agent."

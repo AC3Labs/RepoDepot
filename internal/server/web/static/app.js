@@ -35,6 +35,8 @@ function toggleTheme() {
   try { localStorage.setItem("rd-theme", t); } catch (e) { }
 }
 
+document.addEventListener("click", e => { if (e.target.closest(".theme-btn")) toggleTheme(); });
+
 // ---- formatting ----
 
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -287,12 +289,22 @@ function discover(initial) {
   };
 }
 
+// How a value is written in .env so Docker Compose reads it as typed: in
+// single quotes nothing is expanded. The example's own value is left as
+// its author wrote it (it may mean ${OTHER}).
+function envValue(v, example) {
+  if (v === example && !/\s|#/.test(v)) return v;
+  if (!/[\s#"'$\\]/.test(v)) return v;
+  if (v.endsWith("\\")) return '"' + v.replace(/[\\"]/g, "\\$&").replace(/\$/g, "$$$$") + '"';
+  return "'" + v.replace(/'/g, "\\'") + "'";
+}
+
 // ---- repo page & install dialog ----
 
 function repoPage(full, machines, defaults) {
   const [owner, name] = full.split("/");
   return {
-    owner, name, machines, defaults, info: null, readme: null, error: "", tab: "readme", dlg: false, busy: false, composeText: "",
+    owner, name, machines, defaults, isAdmin: document.documentElement.dataset.role === "admin", info: null, readme: null, error: "", tab: "readme", dlg: false, busy: false, composeText: "",
     fits: [], logo: "", form: {}, envFields: [], busyPorts: {}, portsFor: "",
     get repo() { return this.info ? this.info.inspect.repo : {}; },
     async start() {
@@ -332,7 +344,7 @@ function repoPage(full, machines, defaults) {
     },
     // The .env sent with the install: the form's answers, then anything typed by hand.
     envText() {
-      const lines = this.envFields.filter(f => f.value !== "").map(f => f.key + "=" + (/[\s#"']/.test(f.value) ? "'" + f.value.replace(/'/g, "") + "'" : f.value));
+      const lines = this.envFields.filter(f => f.value !== "").map(f => f.key + "=" + envValue(f.value, f.default));
       return lines.concat(this.form.options.env ? [this.form.options.env] : []).join("\n");
     },
     ports() {
@@ -415,7 +427,7 @@ function repoPage(full, machines, defaults) {
 
 function appPage(app, jobs) {
   return {
-    a: app, jobs, tab: "activity", open: {}, removeData: false, saving: false, timer: null, changes: null, changesError: "", versions: null,
+    a: app, jobs, isAdmin: document.documentElement.dataset.role === "admin", tab: "activity", open: {}, removeData: false, saving: false, timer: null, changes: null, changesError: "", versions: null,
     logs: null, snapshots: null, controlling: false,
     s: { track: app.track, branch: app.branch, auto_update: app.auto_update, notify: app.notify, held: app.held,
       options: Object.assign({ prerelease: "", ignore_versions: "", update_command: "", no_snapshot: false }, app.options),
@@ -568,7 +580,7 @@ function machinesPage(list, port, welcome, version, updateCmds) {
       f.adding = true;
       try {
         const r = await api("POST", "/api/machines/" + this.scan.machine.id + "/adopt", { repo: f.repo, version: f.version, project: f.project || "", container: f.container || "", dir: f.dir || "" });
-        f.app_id = r.app_id; toast("Added " + f.name);
+        toast((f.linkable ? "Linked " : "Added ") + f.name); f.app_id = r.app_id; f.linkable = false;
       } catch (e) { toast(e.message, "bad"); }
       f.adding = false;
     },
@@ -585,12 +597,12 @@ function machinesPage(list, port, welcome, version, updateCmds) {
       this.state[m.id] = "";
     },
     openAdd() {
-      this.form = { id: 0, name: "", host: "", port: this.port, use_tls: false, token: "" };
+      this.form = { id: 0, name: "", host: "", port: this.port, token: "" };
       this.cmds = {}; this.created = false; this.online = false; this.dlg = true;
       this.$nextTick(() => this.$refs.name && this.$refs.name.focus());
     },
     openEdit(m) {
-      this.form = { id: m.id, name: m.name, host: m.host, port: m.port, use_tls: m.use_tls, token: "", apps: this.apps[m.id] };
+      this.form = { id: m.id, name: m.name, host: m.host, port: m.port, token: "", apps: this.apps[m.id] };
       this.cmds = {}; this.created = false; this.dlg = true;
     },
     async save() {

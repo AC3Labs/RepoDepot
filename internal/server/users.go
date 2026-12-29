@@ -342,7 +342,7 @@ func (s *Server) doForgot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(r.FormValue("email")))
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	if s.limiter.blocked("reset:"+ip, s.settings.Int("login_attempts")) {
 		s.render(w, r, 429, "forgot", "Reset password", "", map[string]string{"Error": "Too many requests. Try again in 15 minutes."})
 		return

@@ -140,28 +140,31 @@ func (s *Server) pushAgentUpdate(ctx context.Context, m *Machine) (string, error
 		return "", errors.New(info.Note)
 	}
 	build := man.find(m.OS, m.Arch)
-	f, err := os.Open(filepath.Join(s.cfg.AgentsDir, build.File))
-	if err != nil {
+	file := filepath.Join(s.cfg.AgentsDir, build.File)
+	if _, err := os.Stat(file); err != nil {
 		return "", fmt.Errorf("this server's agent build is missing: %w", err)
 	}
-	defer f.Close()
+	var f *os.File
+	defer func() {
+		if f != nil {
+			f.Close()
+		}
+	}()
 
 	sendCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	req, err := http.NewRequestWithContext(sendCtx, http.MethodPost, m.BaseURL()+"/api/self-update", f)
-	if err != nil {
-		return "", err
-	}
-	req.ContentLength = build.Size
-	req.Header.Set("Authorization", "Bearer "+m.Token)
-	req.Header.Set("Content-Type", "application/octet-stream")
-	req.Header.Set("X-RepoDepot-SHA256", build.SHA256)
-	req.Header.Set("X-RepoDepot-Version", man.Version)
-	req.Header.Set("X-RepoDepot-Signature", build.Signature)
-	client := s.agent(m).client
-	c := *client
-	c.Timeout = 0 // the request's context limits it
-	resp, err := c.Do(req)
+	header := http.Header{}
+	header.Set("Content-Type", "application/octet-stream")
+	header.Set("X-RepoDepot-SHA256", build.SHA256)
+	header.Set("X-RepoDepot-Version", man.Version)
+	header.Set("X-RepoDepot-Signature", build.Signature)
+	c := s.agent(m)
+	c.timeout = 0 // the request's context limits it
+	resp, err := c.send(sendCtx, http.MethodPost, "/api/self-update", header, func() (io.Reader, int64, error) {
+		var err error
+		f, err = os.Open(file)
+		return f, build.Size, err
+	})
 	if err != nil {
 		return "", fmt.Errorf("couldn't send the update to %s: %s", m.Name, shortErr(err))
 	}
@@ -187,6 +190,10 @@ func (s *Server) pushAgentUpdate(ctx context.Context, m *Machine) (string, error
 		}
 		var h spec.Health
 		hctx, hcancel := context.WithTimeout(ctx, 5*time.Second)
+		// Ask afresh: the new program has its own certificate.
+		if fresh, ferr := s.store.Machine(m.ID); ferr == nil {
+			m.CertPin, m.RequireTLS = fresh.CertPin, fresh.RequireTLS
+		}
 		err := s.agent(m).do(hctx, http.MethodGet, "/api/health", nil, &h)
 		hcancel()
 		if err == nil && h.Version == man.Version {

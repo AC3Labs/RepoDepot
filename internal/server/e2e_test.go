@@ -37,6 +37,7 @@ type fakeGitHub struct {
 	// The owner's own repo, for the My GitHub page.
 	extraStars, pulls int
 	broken            bool
+	private           bool // me/tool is a private repo
 }
 
 func tarball(t *testing.T, version string) []byte {
@@ -57,6 +58,7 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 		f.mu.Lock()
 		f.hits[r.URL.Path]++
 		rels := append([]string(nil), f.releases...)
+		private := f.private
 		badSum, pre := map[string]bool{}, map[string]bool{}
 		for k, v := range f.badSum {
 			badSum[k] = v
@@ -79,7 +81,7 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 			w.Write(raw)
 		}
 		repo := map[string]any{"full_name": "me/tool", "name": "tool", "owner": map[string]string{"login": "me", "avatar_url": base + "/avatar?v=1"},
-			"description": "A tiny tool", "html_url": "https://github.com/me/tool", "stargazers_count": 1234, "default_branch": "main", "topics": []string{"cli"}}
+			"description": "A tiny tool", "html_url": "https://github.com/me/tool", "stargazers_count": 1234, "default_branch": "main", "topics": []string{"cli"}, "private": private, "homepage": "javascript:alert(1)"}
 		switch {
 		case r.URL.Path == "/repos/me/tool":
 			reply(repo)
@@ -246,9 +248,7 @@ func TestEndToEndInstallUpdateAndUninstall(t *testing.T) {
 	appsDir := t.TempDir()
 	token := strings.Repeat("a", 32)
 	ag := agent.New(&agent.Config{Token: token, AppsDir: filepath.Join(appsDir, "apps")})
-	agentSrv := httptest.NewServer(ag.Handler())
-	defer agentSrv.Close()
-	au, _ := url.Parse(agentSrv.URL)
+	au := serveAgent(t, ag)
 	port, _ := strconv.Atoi(au.Port())
 
 	s, err := New(Config{DataDir: t.TempDir(), Listen: ":0", AgentsDir: t.TempDir()})
@@ -540,9 +540,7 @@ func TestTrackedAppWithUpdateCommand(t *testing.T) {
 	gh.mu.Unlock()
 	token := strings.Repeat("b", 32)
 	ag := agent.New(&agent.Config{Token: token, AppsDir: filepath.Join(t.TempDir(), "apps")})
-	agentSrv := httptest.NewServer(ag.Handler())
-	defer agentSrv.Close()
-	au, _ := url.Parse(agentSrv.URL)
+	au := serveAgent(t, ag)
 	port, _ := strconv.Atoi(au.Port())
 
 	s, err := New(Config{DataDir: t.TempDir(), Listen: ":0", AgentsDir: t.TempDir()})
