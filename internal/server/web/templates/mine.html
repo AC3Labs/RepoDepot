@@ -1,0 +1,47 @@
+{{define "content"}}{{$d := .Data}}
+<div x-data="minePage({{json (index $d "Mine")}})" x-init="start()">
+  <div class="page-head">
+    <div class="grow"><h1>My GitHub</h1><div class="sub">Your own repositories: what's new, and what needs you.</div></div>
+    <div class="btn-group"><button class="btn" x-show="m.configured" @click="check()" :disabled="m.checking"><span class="spinner" x-show="m.checking" x-cloak></span><span x-show="!m.checking">{{template "i-refresh"}}</span>Check now</button></div>
+  </div>
+  <template x-if="!m.configured">
+    <div class="card empty"><h3>Connect your GitHub</h3><p>Add your username to watch your public repositories, or a token to include private ones, builds, pull requests and traffic.</p><div class="mt"><a class="btn primary" href="/settings?tab=github">Open Settings → GitHub</a></div></div>
+  </template>
+  <div class="notice bad" x-show="m.error" x-cloak style="margin-bottom:18px">{{template "i-alert"}}<div x-text="m.error"></div></div>
+  <template x-if="m.configured">
+    <div>
+      <div class="stats">
+        <div class="card stat"><div><div class="v" x-text="m.repos.length"></div><div class="l">Repositories</div></div></div>
+        <div class="card stat"><div><div class="v" x-text="total('stars')"></div><div class="l">Stars</div></div></div>
+        <div class="card stat"><div><div class="v" x-text="total('issues')+total('pulls')"></div><div class="l">Open issues and pull requests</div></div></div>
+        <div class="card stat"><div><div class="v" x-text="total('downloads')"></div><div class="l">Release downloads</div></div></div>
+        <div class="card stat"><div><div class="v" x-text="m.repos.filter(r=>r.build==='failure').length"></div><div class="l">Failing builds</div></div></div>
+      </div>
+      <div class="toolbar">
+        <div class="searchbox" style="max-width:300px;height:36px">{{template "i-search"}}<input x-model="q" placeholder="Filter" aria-label="Filter repositories"></div>
+        <div class="seg"><button :class="filter==='all'&&'on'" @click="filter='all'">All</button><button :class="filter==='attention'&&'on'" @click="filter='attention'">Needs attention</button></div>
+        <div class="spacer"></div><span class="tiny muted" x-text="m.last_check ? 'Checked '+fmtDate(new Date(m.last_check*1000).toISOString()) : ''"></span>
+      </div>
+      <div class="card" style="overflow-x:auto">
+        <table class="table">
+          <thead><tr><th>Repository</th><th>Build</th><th>Stars</th><th>Forks</th><th>Issues</th><th>Pull requests</th><th>Latest release</th><th>Downloads</th><th class="hide-sm" title="Last 14 days">Views</th><th class="hide-sm" title="Last 14 days">Clones</th></tr></thead>
+          <tbody>
+            <template x-for="r in shown" :key="r.full_name">
+              <tr>
+                <td><a :href="r.url" target="_blank" rel="noopener" style="font-weight:600" x-text="r.name"></a> <span class="pill muted" x-show="r.private">Private</span><div class="tiny muted" x-text="r.description"></div></td>
+                <td class="nowrap"><a x-show="r.build" :href="r.build_url" target="_blank" rel="noopener"><span class="pill" :class="{success:'ok',failure:'bad',running:'info'}[r.build]" x-text="{success:'Passing',failure:'Failing',running:'Running'}[r.build]"></span></a><span class="muted" x-show="!r.build">—</span></td>
+                <td x-text="r.stars"></td><td x-text="r.forks"></td>
+                <td><a :href="r.url+'/issues'" target="_blank" rel="noopener" x-text="r.issues"></a></td>
+                <td><a :href="r.url+'/pulls'" target="_blank" rel="noopener" x-text="r.detailed ? r.pulls : '—'"></a></td>
+                <td class="mono small" x-text="r.release || '—'"></td><td x-text="r.downloads"></td>
+                <td class="hide-sm" x-text="r.views"></td><td class="hide-sm" x-text="r.clones"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+        <div class="empty" x-show="!shown.length" x-text="m.repos.length ? 'Nothing matches.' : (m.last_check ? 'No repositories found.' : 'Not checked yet. Press Check now.')"></div>
+      </div>
+    </div>
+  </template>
+</div>
+{{end}}

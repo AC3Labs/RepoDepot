@@ -31,6 +31,9 @@ type AppOptions struct {
 	Prerelease       string `json:"prerelease,omitempty"`      // "", "yes" or "no": offer pre-releases ("" = Settings → Updates)
 	IgnoreVersions   string `json:"ignore_versions,omitempty"` // versions matching this pattern are never offered
 	UpdateCommand    string `json:"update_command,omitempty"`  // tracked apps: shell command, run in its folder, that updates it
+	ComposeProject   string `json:"compose_project,omitempty"` // adopted apps: the compose project found on the machine
+	Container        string `json:"container,omitempty"`       // adopted apps: a single container
+	NoSnapshot       bool   `json:"no_snapshot,omitempty"`     // don't save a snapshot before updates
 }
 
 type App struct {
@@ -70,6 +73,8 @@ type App struct {
 	PreviousRef    string     `json:"previous_ref"`
 	PreviousLabel  string     `json:"previous_label"`
 	AutoTriedRef   string     `json:"-"`
+	RunState       string     `json:"run_state"` // running, starting, stopped, failing, none, or "" (not known)
+	RunDetail      string     `json:"run_detail"`
 }
 
 // NewerKnown: GitHub has a different version from the one installed.
@@ -106,7 +111,7 @@ const appCols = `a.id, a.repo, a.description, a.html_url, a.slug, a.machine_id, 
 	a.installed_ref, a.installed_label, a.installed_at, a.latest_ref, a.latest_label, a.latest_url, a.latest_date, a.checked_at, a.check_error,
 	a.status, a.notified_ref, a.auto_update, a.notify, a.options, a.created_at, coalesce(rm.logo, ''),
 	coalesce((SELECT max(j.id) FROM jobs j WHERE j.app_id = a.id AND j.status = 'running'), 0),
-	a.skipped_ref, a.held, a.previous_ref, a.previous_label, a.auto_tried_ref`
+	a.skipped_ref, a.held, a.previous_ref, a.previous_label, a.auto_tried_ref, a.run_state, a.run_detail`
 
 const appFrom = ` FROM apps a JOIN machines m ON m.id = a.machine_id LEFT JOIN repo_meta rm ON rm.repo = a.repo`
 
@@ -116,7 +121,7 @@ func scanApp(sc interface{ Scan(...any) error }) (*App, error) {
 	err := sc.Scan(&a.ID, &a.Repo, &a.Description, &a.HTMLURL, &a.Slug, &a.MachineID, &a.MachineName, &a.MachineOS, &a.MachineStatus, &a.Method, &a.Track, &a.Branch, &a.Dir, &a.Location,
 		&a.InstalledRef, &a.InstalledLabel, &a.InstalledAt, &a.LatestRef, &a.LatestLabel, &a.LatestURL, &a.LatestDate, &a.CheckedAt, &a.CheckError,
 		&a.Status, &a.NotifiedRef, &a.AutoUpdate, &a.Notify, &opts, &a.CreatedAt, &a.Logo, &a.ActiveJob,
-		&a.SkippedRef, &a.Held, &a.PreviousRef, &a.PreviousLabel, &a.AutoTriedRef)
+		&a.SkippedRef, &a.Held, &a.PreviousRef, &a.PreviousLabel, &a.AutoTriedRef, &a.RunState, &a.RunDetail)
 	json.Unmarshal([]byte(opts), &a.Options)
 	return a, err
 }
@@ -352,6 +357,10 @@ func (s *Server) fillJob(ctx context.Context, j *spec.Job, app *App, repo *Repo,
 	o := app.Options
 	j.Token = s.settings.Get("github_token")
 	j.PostInstall = o.PostInstall
+	j.HealthSeconds = s.settings.Int("health_seconds")
+	if !o.NoSnapshot {
+		j.SnapshotKeep = s.settings.Int("snapshot_keep")
+	}
 	switch app.Method {
 	case spec.MethodRelease:
 		rel := t.Rel
@@ -507,11 +516,13 @@ func (s *Server) finishJob(jobID, appID int64, j *spec.Job, label, logText, errM
 	if err != nil {
 		return // unregistered meanwhile
 	}
+	// What it was doing before the job says nothing now; the next look does.
+	s.store.db.Exec(`UPDATE apps SET run_state = '', run_detail = '' WHERE id = ?`, appID)
 	name := app.Name() + " on " + app.MachineName
 	if errMsg != "" {
 		log.Printf("job #%d (%s %s) failed: %s", jobID, j.Action, name, errMsg)
 		next := "error"
-		if j.Action == spec.ActionUpdate || j.Action == spec.ActionUninstall {
+		if j.Action == spec.ActionUpdate || j.Action == spec.ActionUninstall || j.Action == spec.ActionRestore {
 			next = "installed" // the old version is still there
 			if app.InstalledRef == "" {
 				next = "error"
@@ -539,10 +550,13 @@ func (s *Server) finishJob(jobID, appID int64, j *spec.Job, label, logText, errM
 		if app.LatestRef == "" {
 			s.store.db.Exec(`UPDATE apps SET latest_ref = ?, latest_label = ? WHERE id = ?`, j.Ref, label, appID)
 		}
+		go s.checkApps(context.Background()) // show straight away whether it's running
 		if s.settings.Bool("notify_done") {
 			verb := "Installed"
 			if j.Action == spec.ActionUpdate {
 				verb = "Updated"
+			} else if j.Action == spec.ActionRestore {
+				verb = "Restored"
 			}
 			s.notify(verb+" "+name, label, "white_check_mark", fmt.Sprintf("/apps/%d", appID), nil)
 		}

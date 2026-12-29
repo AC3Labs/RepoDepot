@@ -86,6 +86,12 @@ func New(cfg *Config) *Agent {
 	mux.HandleFunc("POST /api/jobs", a.handleCreateJob)
 	mux.HandleFunc("GET /api/jobs/{id}", a.handleGetJob)
 	mux.HandleFunc("POST /api/self-update", a.handleSelfUpdate)
+	mux.HandleFunc("POST /api/status", a.handleStatus)
+	mux.HandleFunc("POST /api/control", a.handleControl)
+	mux.HandleFunc("POST /api/logs", a.handleLogs)
+	mux.HandleFunc("GET /api/scan", a.handleScan)
+	mux.HandleFunc("POST /api/ports", a.handlePorts)
+	mux.HandleFunc("GET /api/snapshots", a.handleSnapshots)
 	a.srv = &http.Server{Addr: cfg.Listen, Handler: a.auth(mux), ReadHeaderTimeout: 10 * time.Second}
 	return a
 }
@@ -135,7 +141,7 @@ func (a *Agent) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, spec.Health{
 		Hostname: host, OS: runtime.GOOS, Arch: runtime.GOARCH, Version: Version,
 		Docker: dockerUsable(r.Context()), AppsDir: a.cfg.AppsDir, Admin: isAdmin(),
-		Features: []string{"self-update"},
+		Features: []string{"self-update", "manage"},
 	})
 }
 
@@ -191,6 +197,13 @@ func (a *Agent) validate(j *spec.Job) error {
 	}
 	switch j.Action {
 	case spec.ActionInstall, spec.ActionUpdate, spec.ActionUninstall:
+	case spec.ActionRestore:
+		if !validAppName(j.Snapshot) {
+			return errors.New("a restore needs a snapshot")
+		}
+		if j.Method == spec.MethodCommand {
+			return errors.New("there are no snapshots of a tracked app")
+		}
 	default:
 		return fmt.Errorf("unknown action %q", j.Action)
 	}
@@ -219,7 +232,7 @@ func (a *Agent) validate(j *spec.Job) error {
 	if isRootish(j.Dir) {
 		return fmt.Errorf("refusing to install into %s", j.Dir)
 	}
-	if j.Action != spec.ActionUninstall && j.Method != spec.MethodCommand {
+	if j.Action != spec.ActionUninstall && j.Action != spec.ActionRestore && j.Method != spec.MethodCommand {
 		switch j.Method {
 		case spec.MethodRelease:
 			if j.AssetURL == "" {

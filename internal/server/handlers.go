@@ -485,6 +485,7 @@ func (s *Server) apiInstall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.Options.Private = repo.Private
+	req.Options.ComposeProject, req.Options.Container = "", "" // only adopting sets these
 	go s.ensureLogo(context.Background(), repo)
 	if req.Method == MethodTrack {
 		s.trackInstalled(w, r, &req, repo)
@@ -783,6 +784,7 @@ func (s *Server) apiAppSettings(w http.ResponseWriter, r *http.Request) {
 		body.Track = "release"
 	}
 	body.Options.Private = a.Options.Private
+	body.Options.ComposeProject, body.Options.Container = a.Options.ComposeProject, a.Options.Container
 	if u := strings.TrimSpace(body.Options.OpenURL); u != "" && !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
 		jsonError(w, 422, "The web address must start with http:// or https://.")
 		return

@@ -40,10 +40,35 @@
           <span class="spacer"></span>
           <button class="btn sm primary need-admin" x-show="upd[m.id] && upd[m.id].can_push" @click="updateAgent(m)" :disabled="updating[m.id]"><span class="spinner" x-show="updating[m.id]"></span><span x-show="!updating[m.id]">{{template "i-up"}}</span><span x-text="updating[m.id] ? 'Updating…' : 'Update agent'"></span></button>
           <button class="btn sm" @click="check(m)">{{template "i-refresh"}}Check</button>
+          <button class="btn sm need-admin" x-show="m.docker && can(m,'manage')" @click="openScan(m)">Find apps</button>
           <button class="btn sm need-admin" @click="openEdit(m)">Edit</button>
         </div>
       </div>
     </template>
+  </div>
+
+  <div class="overlay" x-show="scan.machine" x-cloak @keydown.escape.window="scan.machine=null">
+    <div class="modal" @click.outside="scan.machine=null">
+      <div class="modal-head"><h2 class="grow" x-text="'Apps already on '+(scan.machine||{}).name"></h2><button class="btn ghost icon" @click="scan.machine=null" aria-label="Close">{{template "i-x"}}</button></div>
+      <div class="modal-body">
+        <div x-show="scan.loading"><span class="spinner"></span> Looking at Docker…</div>
+        <div class="notice bad" x-show="scan.error" x-text="scan.error"></div>
+        <p class="dim" x-show="!scan.loading && !scan.error && !scan.found.length">Nothing here that The Repo Depot didn't install itself.</p>
+        <p class="dim small" x-show="scan.found.length">Adding one only starts tracking it. Check the repo and version before you add it; they're guesses.</p>
+        <template x-for="f in scan.found" :key="(f.project||'')+'/'+(f.container||'')">
+          <div class="card pad">
+            <div class="row"><b class="grow truncate" x-text="f.name"></b><span class="pill" :class="f.state==='running'?'ok':(f.state==='failing'?'bad':'muted')" x-text="title(f.state)"></span></div>
+            <div class="tiny muted wrap-any" x-text="f.images.join(', ')"></div>
+            <div x-show="f.app_id" class="small mt-s"><a :href="'/apps/'+f.app_id">Already in your depot</a></div>
+            <div x-show="!f.app_id" class="form-grid mt-s">
+              <div class="field"><label>GitHub repo</label><input class="input mono" x-model="f.repo" placeholder="owner/name"></div>
+              <div class="field"><label>Version running now</label><input class="input mono" x-model="f.version" placeholder="v1.2.3"></div>
+            </div>
+            <div x-show="!f.app_id" class="row mt-s"><span class="spacer"></span><button class="btn sm primary" @click="adopt(f)" :disabled="!f.repo || !f.version || f.adding">Add to My Depot</button></div>
+          </div>
+        </template>
+      </div>
+    </div>
   </div>
 
   <div class="overlay" x-show="dlg" x-cloak x-transition.opacity @keydown.escape.window="dlg=false">

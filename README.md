@@ -34,6 +34,13 @@ it updated, from one fast web app.
 - **Your stars:** browse the repos you've starred on GitHub and install from there.
 - **Backups:** a daily copy of the database, kept for as many days as you choose,
   and a download button.
+- **Running status, controls and logs:** see what's up or down, get told
+  when something stops, and start, stop, restart or read logs from the page.
+- **Updates you can undo:** each app is snapshotted (folder and Docker
+  volumes) before an update and watched after it; a failed update is put back.
+- **Find apps already running** on a machine and add them to your depot.
+- **My GitHub:** your own repos' builds, stars, issues, pull requests,
+  downloads and traffic, with notifications.
 - **Uninstall** removes exactly what was installed (recorded in
   `.repodepot.json`), optionally with its data. **Unregister** stops tracking
   without touching the machine.

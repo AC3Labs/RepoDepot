@@ -22,6 +22,8 @@ type Inspection struct {
 	Methods       []MethodOK `json:"methods"`
 	Recommended   string     `json:"recommended"`
 	Head          *Commit    `json:"head"`
+	EnvFields     []EnvField `json:"env_fields"` // from the project's .env example
+	Ports         []PortUse  `json:"ports"`      // ports the compose file publishes
 	DefaultTrack  string     `json:"default_track"`
 }
 
@@ -118,6 +120,8 @@ func (s *Server) inspect(ctx context.Context, full string) (*Inspection, error) 
 	}
 	in.Methods = append(in.Methods, MethodOK{spec.MethodSource, "Source code", "Downloads the code and runs an optional build command you give it.", ""})
 	in.Methods = append(in.Methods, MethodOK{MethodTrack, "Track only", "Already installed some other way? Watch it for updates and get notified, without The Repo Depot touching it.", ""})
+
+	s.setupHints(ctx, in, root)
 
 	in.Recommended = in.Methods[0].Method
 	if p := s.settings.Get("prefer_method"); p != "auto" {

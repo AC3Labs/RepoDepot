@@ -210,6 +210,8 @@ func TestJobsAPIWithTokenAndOneJobPerApp(t *testing.T) {
 	root := t.TempDir()
 	tok := strings.Repeat("t", 24)
 	a := New(&Config{Token: tok, AppsDir: root})
+	// Runs after the deferred close(block), before the folder is removed.
+	t.Cleanup(func() { waitIdle(t, a) })
 	h := a.Handler()
 	body := `{"action":"install","method":"release","app":"tool","asset_url":"` + srv.URL + `/tool.tar.gz","asset_name":"tool.tar.gz"}`
 	req := httptest.NewRequest("POST", "/api/jobs", strings.NewReader(body))

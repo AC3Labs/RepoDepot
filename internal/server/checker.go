@@ -68,6 +68,9 @@ func (s *Server) scheduler(ctx context.Context) {
 			lastBackup = time.Now()
 			s.dailyBackup()
 		}
+		if s.mineDue() {
+			s.checkMine(ctx)
+		}
 	}
 }
 
@@ -84,6 +87,7 @@ func (s *Server) checkMachines(ctx context.Context) {
 		}()
 	}
 	wg.Wait()
+	s.checkApps(ctx)
 }
 
 // checkUpdates looks up the latest version of everything installed. One

@@ -82,7 +82,7 @@ func humanNum(n int) string {
 	return fmt.Sprint(n)
 }
 
-var pages = []string{"depot", "discover", "repo", "app", "machines", "activity", "settings", "login", "setup", "password", "message", "forgot"}
+var pages = []string{"depot", "discover", "repo", "app", "machines", "activity", "settings", "login", "setup", "password", "message", "forgot", "mine"}
 
 func (s *Server) loadTemplates() error {
 	s.tmpl = map[string]*template.Template{}

@@ -2,6 +2,40 @@
 
 Versioned as `release.feature.fix.patch`.
 
+## [0.7.0.0] - 2026-12-29
+
+Looking after apps once they're installed, and your own GitHub.
+
+### Added
+- **Running status** for each app (running, starting, stopped, not healthy),
+  with a notification when one that was running stops.
+- **Start, stop, restart and logs** from the app's page.
+- **Health check** after every install and update: the job fails if the app
+  crashes while it's watched (30 seconds by default).
+- **Snapshots and rollback**: before an update the app is stopped and its
+  folder and Docker volumes are saved on that machine. A failed update is
+  put back by itself; any kept snapshot can be restored from the app's page.
+- **Find apps**: list what Docker is already running on a machine and add it
+  to My Depot. Adopted apps have status, controls and logs, and are never
+  changed unless you give them an update command.
+- **Setup form** from a project's `.env` example, and a warning when a port
+  it wants is already in use on the chosen machine.
+- **My GitHub** (admins): your own repos' builds, stars, forks, issues, pull
+  requests, release downloads and traffic, with notifications for what's new.
+
+### Changed
+- The blue-black in the logo and app icons is now a warm charcoal.
+- New colours: warm charcoal in dark mode and paper tones in light, with no
+  blue. A sun/moon button at the top (and on the sign-in page) switches
+  between light and dark in your browser.
+
+### Notes
+- Agents need to be 0.7.0.0 for status, controls, logs, snapshots and Find
+  apps (they update themselves when the release is signed).
+- Snapshots use disk space and add a short stop to each update. Folders
+  mounted from outside the app's folder aren't included. Package installs
+  (.deb, .rpm, .msi) have no snapshot. Settings → Updates turns them off.
+
 ## [0.6.2.0] - 2026-12-01
 
 Security fix from the 2026-12-01 audit.

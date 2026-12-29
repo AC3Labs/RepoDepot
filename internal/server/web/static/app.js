@@ -28,6 +28,13 @@ document.addEventListener("alpine:init", () => {
   });
 });
 
+// The button in the top bar; remembered in this browser, over the Settings default.
+function toggleTheme() {
+  const t = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
+  document.documentElement.setAttribute("data-theme", t);
+  try { localStorage.setItem("rd-theme", t); } catch (e) { }
+}
+
 // ---- formatting ----
 
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -74,8 +81,12 @@ function statusPill(a) {
     error: ["bad", "Problem"], installed: ["ok", "Installed"],
   };
   let [cls, label] = map[a.status] || ["muted", a.status];
+  if (a.status === "installed" && a.run_state === "running") label = "Running";
+  if (a.status === "installed" && a.run_state === "starting") [cls, label] = ["info busy", "Starting"];
   if (a.status === "installed" && a.update_available) [cls, label] = ["warn", "Update available"];
   if (a.status === "installed" && a.held) [cls, label] = ["muted", "Updates on hold"];
+  if (a.status === "installed" && a.run_state === "stopped") [cls, label] = ["muted", "Stopped"];
+  if (a.status === "installed" && a.run_state === "failing") [cls, label] = ["bad", "Not healthy"];
   if (a.status === "installed" && a.machine_status === "offline") [cls, label] = ["muted", "Machine offline"];
   return '<span class="pill ' + cls + '">' + esc(label) + "</span>";
 }
@@ -138,7 +149,7 @@ function depot(apps, machines, view, lastCheck) {
         (!q || (a.repo + " " + a.machine_name + " " + a.description).toLowerCase().includes(q)) &&
         (!this.machine || String(a.machine_id) === String(this.machine)) &&
         (this.filter !== "updates" || a.update_available) &&
-        (this.filter !== "problems" || a.status === "error" || a.check_error || a.machine_status === "offline"));
+        (this.filter !== "problems" || a.status === "error" || a.run_state === "failing" || a.run_state === "stopped" || a.check_error || a.machine_status === "offline"));
     },
     start() { this.schedule(); },
     schedule() {
@@ -282,7 +293,7 @@ function repoPage(full, machines, defaults) {
   const [owner, name] = full.split("/");
   return {
     owner, name, machines, defaults, info: null, readme: null, error: "", tab: "readme", dlg: false, busy: false, composeText: "",
-    fits: [], logo: "", form: {},
+    fits: [], logo: "", form: {}, envFields: [], busyPorts: {}, portsFor: "",
     get repo() { return this.info ? this.info.inspect.repo : {}; },
     async start() {
       const branch = "";
@@ -314,9 +325,39 @@ function repoPage(full, machines, defaults) {
       for (const m of this.fits) { this.form.dirs[m.id] = m.dir; this.form.assets[m.id] = m.asset; }
       const ok = this.fits.filter(m => this.usable(m));
       if (ok.length === 1) this.form.machines = [ok[0].id];
+      this.envFields = (i.env_fields || []).map(f => Object.assign({ value: f.default }, f));
+      this.busyPorts = {}; this.portsFor = "";
       this.methodChanged();
       this.dlg = true;
     },
+    // The .env sent with the install: the form's answers, then anything typed by hand.
+    envText() {
+      const lines = this.envFields.filter(f => f.value !== "").map(f => f.key + "=" + (/[\s#"']/.test(f.value) ? "'" + f.value.replace(/'/g, "") + "'" : f.value));
+      return lines.concat(this.form.options.env ? [this.form.options.env] : []).join("\n");
+    },
+    ports() {
+      if (!this.info || this.form.method !== "compose") return [];
+      const set = {};
+      for (const line of this.envText().split("\n")) { const i = line.indexOf("="); if (i > 0) set[line.slice(0, i).trim()] = line.slice(i + 1).replace(/['"]/g, "").trim(); }
+      return (this.info.inspect.ports || []).map(p => Number((p.var && set[p.var]) || p.port)).filter(n => n > 0);
+    },
+    checkPortsSoon() {
+      // Only the chosen machines decide when to look again.
+      const key = this.form.machines.join(",");
+      if (key === this.portsFor) return;
+      this.portsFor = key;
+      setTimeout(() => this.checkPorts(), 0);
+    },
+    async checkPorts() {
+      const ports = this.ports(), out = {};
+      if (ports.length) {
+        for (const id of this.form.machines) {
+          try { const r = await api("POST", "/api/machines/" + id + "/ports", { ports }); if (r.busy.length) out[id] = r.busy; } catch (e) { }
+        }
+      }
+      this.busyPorts = out;
+    },
+    portWarnings() { return this.form.machines.filter(id => this.busyPorts[id]).map(id => this.fits.find(f => f.id === id).name + " is already using port " + this.busyPorts[id].join(", ")); },
     usable(m) {
       if (this.form.method === "track") return true; // installed already; nothing is sent to it
       if (m.status !== "online" || (m.reason && m.reason.all)) return false;
@@ -352,7 +393,7 @@ function repoPage(full, machines, defaults) {
       const body = { repo: full, machines: f.machines, method: f.method, track: f.track, branch: f.branch, version: f.version,
         dirs: Object.fromEntries(f.machines.map(id => [String(id), f.dirs[id]])),
         assets: Object.fromEntries(f.machines.map(id => [String(id), f.assets[id] || ""])),
-        options: f.options, auto_update: f.auto_update, notify: f.notify };
+        options: f.method === "compose" ? Object.assign({}, f.options, { env: this.envText() }) : f.options, auto_update: f.auto_update, notify: f.notify };
       try {
         const r = await api("POST", "/api/install", body);
         const ok = r.results.filter(x => !x.error);
@@ -375,8 +416,9 @@ function repoPage(full, machines, defaults) {
 function appPage(app, jobs) {
   return {
     a: app, jobs, tab: "activity", open: {}, removeData: false, saving: false, timer: null, changes: null, changesError: "", versions: null,
+    logs: null, snapshots: null, controlling: false,
     s: { track: app.track, branch: app.branch, auto_update: app.auto_update, notify: app.notify, held: app.held,
-      options: Object.assign({ prerelease: "", ignore_versions: "", update_command: "" }, app.options),
+      options: Object.assign({ prerelease: "", ignore_versions: "", update_command: "", no_snapshot: false }, app.options),
       installed: app.installed_ref, location: app.location || app.dir },
     start() {
       if (this.jobs.length) this.open[this.jobs[0].id] = true;
@@ -401,6 +443,33 @@ function appPage(app, jobs) {
       this.schedule();
     },
     toggle(j) { this.open[j.id] = !this.open[j.id]; },
+    manageable() { return this.a.method !== "track" || !!(this.a.options.compose_project || this.a.options.container); },
+    async control(action) {
+      if (action === "stop" && !confirm("Stop " + this.a.name + " on " + this.a.machine_name + "?")) return;
+      this.controlling = true;
+      try {
+        const r = await api("POST", "/api/apps/" + this.a.id + "/control", { action });
+        this.a.run_state = r.state; this.a.run_detail = r.detail || "";
+        toast(this.a.name + ": " + { start: "started", stop: "stopped", restart: "restarted" }[action]);
+      } catch (e) { toast(e.message, "bad"); }
+      this.controlling = false;
+    },
+    async openLogs() {
+      this.tab = "logs"; this.logs = null;
+      try { this.logs = (await api("GET", "/api/apps/" + this.a.id + "/logs?lines=300")).text; }
+      catch (e) { this.logs = e.message; }
+    },
+    async openSnapshots() {
+      this.tab = "snapshots"; this.snapshots = null;
+      try { this.snapshots = (await api("GET", "/api/apps/" + this.a.id + "/snapshots")).snapshots; }
+      catch (e) { this.snapshots = []; toast(e.message, "bad"); }
+    },
+    async restore(n) {
+      if (!confirm("Put " + this.a.name + " back to " + n.ref + " as it was " + fmtDate(n.created) + "? Anything it saved since then is lost.")) return;
+      try { await api("POST", "/api/apps/" + this.a.id + "/restore", { id: n.id }); this.a.status = "updating"; this.tab = "activity"; toast("Restoring " + this.a.name, "info"); this.refresh(); }
+      catch (e) { toast(e.message, "bad"); }
+    },
+    size,
     async run(path, body, msg) {
       try { await api("POST", "/api/apps/" + this.a.id + path, body || {}); this.a.status = "updating"; this.tab = "activity"; toast(msg, "info"); this.refresh(); }
       catch (e) { toast(e.message, "bad"); }
@@ -486,6 +555,23 @@ function machinesPage(list, port, welcome, version, updateCmds) {
   return {
     list, port, welcome, version, updateCmds, state: {}, apps: {}, seen: {}, dlg: false, created: false, saving: false, waiting: false, online: false,
     form: {}, cmds: {}, poll: null, upd: {}, updating: {}, msg: {}, msgBad: {}, updatingAll: false,
+    scan: { machine: null, found: [], loading: false, error: "" },
+    title,
+    can(m, what) { return (m.features || "").split(",").includes(what); },
+    async openScan(m) {
+      this.scan = { machine: m, found: [], loading: true, error: "" };
+      try { this.scan.found = (await api("GET", "/api/machines/" + m.id + "/scan")).found; }
+      catch (e) { this.scan.error = e.message; }
+      this.scan.loading = false;
+    },
+    async adopt(f) {
+      f.adding = true;
+      try {
+        const r = await api("POST", "/api/machines/" + this.scan.machine.id + "/adopt", { repo: f.repo, version: f.version, project: f.project || "", container: f.container || "", dir: f.dir || "" });
+        f.app_id = r.app_id; toast("Added " + f.name);
+      } catch (e) { toast(e.message, "bad"); }
+      f.adding = false;
+    },
     start() {
       for (const m of this.list) this.check(m);
       if (this.welcome && this.list.length === 0) this.openAdd();
@@ -563,6 +649,27 @@ function machinesPage(list, port, welcome, version, updateCmds) {
   };
 }
 
+// ---- my GitHub ----
+
+function minePage(m) {
+  return {
+    m, q: "", filter: "all",
+    fmtDate,
+    start() { if (this.m.configured && !this.m.last_check) this.check(); },
+    total(k) { return this.m.repos.reduce((n, r) => n + (r[k] || 0), 0); },
+    get shown() {
+      const q = this.q.toLowerCase();
+      return this.m.repos.filter(r => (!q || (r.full_name + " " + r.description).toLowerCase().includes(q)) &&
+        (this.filter !== "attention" || r.build === "failure" || r.issues > 0 || r.pulls > 0));
+    },
+    async check() {
+      this.m.checking = true;
+      try { this.m = await api("POST", "/api/mine/check"); }
+      catch (e) { this.m.checking = false; toast(e.message, "bad"); }
+    },
+  };
+}
+
 // ---- activity ----
 
 function activityPage(jobs, events) {
@@ -598,6 +705,7 @@ function settingsPage(tab, admin) {
       try {
         await api("POST", "/api/settings", body);
         toast("Settings saved");
+        if ("theme" in body) try { localStorage.removeItem("rd-theme"); } catch (e) { }
         if ("theme" in body || "density" in body || "site_name" in body) setTimeout(() => location.reload(), 300);
         for (const el of form.querySelectorAll('input[type="password"]')) el.value = "";
       } catch (e) { toast(e.message, "bad"); }

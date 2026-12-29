@@ -32,13 +32,24 @@ type Machine struct {
 	AppsDir      string `json:"apps_dir"`
 	Status       string `json:"status"`
 	LastSeen     string `json:"last_seen"`
+	Features     string `json:"features"` // what the agent can do, comma separated
 }
 
-const machineCols = `id, name, host, port, token, use_tls, os, arch, hostname, agent_version, docker, admin, apps_dir, status, last_seen`
+// Can reports whether the machine's agent has a feature.
+func (m *Machine) Can(feature string) bool {
+	for _, f := range strings.Split(m.Features, ",") {
+		if f == feature {
+			return true
+		}
+	}
+	return false
+}
+
+const machineCols = `id, name, host, port, token, use_tls, os, arch, hostname, agent_version, docker, admin, apps_dir, status, last_seen, features`
 
 func scanMachine(sc interface{ Scan(...any) error }) (*Machine, error) {
 	m := &Machine{}
-	err := sc.Scan(&m.ID, &m.Name, &m.Host, &m.Port, &m.Token, &m.UseTLS, &m.OS, &m.Arch, &m.Hostname, &m.AgentVersion, &m.Docker, &m.Admin, &m.AppsDir, &m.Status, &m.LastSeen)
+	err := sc.Scan(&m.ID, &m.Name, &m.Host, &m.Port, &m.Token, &m.UseTLS, &m.OS, &m.Arch, &m.Hostname, &m.AgentVersion, &m.Docker, &m.Admin, &m.AppsDir, &m.Status, &m.LastSeen, &m.Features)
 	return m, err
 }
 
@@ -183,6 +194,8 @@ func (s *Server) refreshMachine(ctx context.Context, m *Machine) {
 	} else {
 		m.Status, m.OS, m.Arch, m.Hostname, m.AgentVersion, m.Docker, m.Admin, m.AppsDir = "online", h.OS, h.Arch, h.Hostname, h.Version, h.Docker, h.Admin, h.AppsDir
 		m.LastSeen = nowDB()
+		m.Features = strings.Join(h.Features, ",")
+		s.store.db.Exec(`UPDATE machines SET features = ? WHERE id = ?`, m.Features, m.ID)
 		s.store.db.Exec(`UPDATE machines SET status = 'online', os = ?, arch = ?, hostname = ?, agent_version = ?, docker = ?, admin = ?, apps_dir = ?, last_seen = ? WHERE id = ?`,
 			h.OS, h.Arch, h.Hostname, h.Version, h.Docker, h.Admin, h.AppsDir, m.LastSeen, m.ID)
 	}

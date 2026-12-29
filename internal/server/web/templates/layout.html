@@ -11,6 +11,7 @@
     <nav class="nav">
       <a href="/" class="{{if eq .Active "depot"}}active{{end}}">{{template "i-depot"}}My Depot<span class="count" x-show="updates>0" x-text="updates" x-cloak title="Updates available"></span></a>
       <a href="/discover" class="{{if eq .Active "discover"}}active{{end}}">{{template "i-compass"}}Discover</a>
+      <a href="/mine" class="need-admin {{if eq .Active "mine"}}active{{end}}">{{template "i-source"}}My GitHub</a>
       <a href="/machines" class="{{if eq .Active "machines"}}active{{end}}">{{template "i-server"}}Machines</a>
       <a href="/activity" class="{{if eq .Active "activity"}}active{{end}}">{{template "i-activity"}}Activity</a>
       <a href="/settings" class="{{if eq .Active "settings"}}active{{end}}">{{template "i-settings"}}Settings</a>
@@ -34,6 +35,7 @@
       </form>
       <div class="spacer"></div>
       <a class="btn ghost sm hide-sm" href="/" x-show="updates>0" x-cloak>{{template "i-up"}}<span x-text="updates+(updates===1?' update':' updates')"></span></a>
+      {{template "theme-button"}}
     </header>
     <main class="content">{{template "content" .}}</main>
   </div>
@@ -47,6 +49,7 @@
 <head>{{template "head" .}}</head>
 <body>
 <div class="guest">
+  {{template "theme-button"}}
   <div class="guest-card">
     <img class="logo-big logo-dark" src="/static/logo-dark.webp?v={{.Version}}" alt="The Repo Depot" width="260" height="115">
     <img class="logo-big logo-light" src="/static/logo-light.webp?v={{.Version}}" alt="The Repo Depot" width="260" height="115">

@@ -18,6 +18,8 @@ const (
 	ActionInstall   = "install"
 	ActionUpdate    = "update"
 	ActionUninstall = "uninstall"
+	// ActionRestore puts an app back the way a snapshot saved it.
+	ActionRestore = "restore"
 )
 
 // Job is one thing for an agent to do. Everything the agent needs is in
@@ -60,6 +62,14 @@ type Job struct {
 	LinkBinary string `json:"link_binary,omitempty"`
 
 	RemoveData bool `json:"remove_data,omitempty"` // uninstall: also delete the install folder and volumes
+
+	// SnapshotKeep > 0 saves the app's folder and Docker volumes before an
+	// update (keeping that many) and puts them back if the update fails.
+	SnapshotKeep int `json:"snapshot_keep,omitempty"`
+	// HealthSeconds > 0 watches the app that long after an install or
+	// update and fails the job if it doesn't stay up.
+	HealthSeconds int    `json:"health_seconds,omitempty"`
+	Snapshot      string `json:"snapshot,omitempty"` // restore: which one
 }
 
 // Service runs the installed program in the background and at boot.
@@ -117,4 +127,62 @@ type Manifest struct {
 	// Removed is set when the app was uninstalled but its data was kept;
 	// the folder is still The Repo Depot's to delete later.
 	Removed bool `json:"removed,omitempty"`
+}
+
+// Run states an agent reports for an app.
+const (
+	RunRunning  = "running"
+	RunStarting = "starting"
+	RunStopped  = "stopped"
+	RunFailing  = "failing" // crashed, restarting over and over, or unhealthy
+	RunNone     = "none"    // nothing that runs (a command-line tool, say)
+)
+
+// AppRef points at an installed app. An app The Repo Depot installed is
+// found by its folder; an adopted one by its compose project or container.
+type AppRef struct {
+	App       string `json:"app"`
+	Dir       string `json:"dir,omitempty"`
+	Project   string `json:"project,omitempty"`
+	Container string `json:"container,omitempty"`
+}
+
+type AppStatus struct {
+	App    string `json:"app"`
+	State  string `json:"state"`
+	Detail string `json:"detail,omitempty"`
+}
+
+type ControlRequest struct {
+	AppRef
+	Action string `json:"action"` // start, stop, restart
+}
+
+type LogsRequest struct {
+	AppRef
+	Lines int `json:"lines"`
+}
+
+// Snapshot is what was saved before an update.
+type Snapshot struct {
+	ID      string            `json:"id"`
+	App     string            `json:"app"`
+	Ref     string            `json:"ref"` // the version that was installed when it was taken
+	Created string            `json:"created"`
+	Size    int64             `json:"size"`
+	Volumes []string          `json:"volumes,omitempty"`
+	Images  map[string]string `json:"images,omitempty"` // image name:tag -> image id
+}
+
+// Found is something already running on a machine that The Repo Depot
+// didn't install.
+type Found struct {
+	Project   string   `json:"project,omitempty"`
+	Container string   `json:"container,omitempty"` // only for containers outside a compose project
+	Name      string   `json:"name"`
+	Images    []string `json:"images"`
+	Dir       string   `json:"dir,omitempty"`
+	Repo      string   `json:"repo,omitempty"` // owner/name guessed from image labels, ghcr.io or git
+	Version   string   `json:"version,omitempty"`
+	State     string   `json:"state"`
 }

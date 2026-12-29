@@ -162,7 +162,16 @@
                 <div class="field"><label>Compose file</label><textarea class="textarea" style="min-height:170px" x-model="form.options.generated_compose"></textarea><span class="help">This repo has only a Dockerfile, so The Repo Depot writes this compose file. Add the ports and volumes the app needs.</span></div>
               </template>
               <div class="field"><label>Changes to the compose file <span class="muted small">(optional)</span></label><textarea class="textarea" x-model="form.options.compose_override" placeholder="services:&#10;  app:&#10;    ports:&#10;      - &quot;8085:80&quot;"></textarea><span class="help">Merged on top of the project's file (a compose override), so updates keep your changes. Use it to change ports, volumes or environment.</span></div>
-              <div class="field"><label>.env <span class="muted small">(optional)</span></label><textarea class="textarea" style="min-height:80px" x-model="form.options.env" placeholder="TZ=America/New_York"></textarea></div>
+              <template x-if="envFields.length">
+                <div class="col">
+                  <div><div class="label">Settings this project asks for</div><span class="help">From its .env example. Change what you need; empty ones are left out.</span></div>
+                  <template x-for="f in envFields" :key="f.key">
+                    <div class="field"><label class="mono" x-text="f.key"></label><input class="input mono" :type="f.secret ? 'password' : 'text'" autocomplete="off" x-model="f.value" @change="checkPorts()"><span class="help" x-show="f.help" x-text="f.help"></span></div>
+                  </template>
+                </div>
+              </template>
+              <div class="notice warn" x-effect="form.machines && form.machines.length; dlg && form.method==='compose' && checkPortsSoon()" x-show="portWarnings().length">{{template "i-alert"}}<div><template x-for="w in portWarnings()" :key="w"><div x-text="w"></div></template><div class="small">Change the port above, or add it under "Changes to the compose file".</div></div></div>
+              <div class="field"><label>.env <span class="muted small">(optional, added to the settings above)</span></label><textarea class="textarea" style="min-height:80px" x-model="form.options.env" placeholder="TZ=America/New_York"></textarea></div>
             </div>
           </template>
 

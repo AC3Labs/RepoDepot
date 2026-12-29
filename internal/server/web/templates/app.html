@@ -11,6 +11,9 @@
       <p class="muted mt-s" x-text="a.description"></p>
       <div class="row wrap mt">
         <a class="btn primary" x-show="a.options.open_url" :href="a.options.open_url" target="_blank" rel="noopener">{{template "i-external"}}Open</a>
+        <button class="btn need-member" x-show="manageable() && a.run_state==='stopped'" :disabled="busy(a)||controlling" @click="control('start')">Start</button>
+        <button class="btn need-member" x-show="manageable() && ['running','starting','failing'].includes(a.run_state)" :disabled="busy(a)||controlling" @click="control('restart')">{{template "i-refresh"}}Restart</button>
+        <button class="btn need-member" x-show="manageable() && ['running','starting','failing'].includes(a.run_state)" :disabled="busy(a)||controlling" @click="control('stop')">Stop</button>
         <button class="btn primary need-member" x-show="a.update_available && a.can_update" :disabled="busy(a)" @click="update()">{{template "i-up"}}Update to <span x-text="a.latest_label"></span></button>
         <button class="btn need-member" x-show="a.update_available && a.method==='track'" @click="markUpdated()" title="You updated it yourself">{{template "i-check"}}Mark updated to <span x-text="a.latest_label"></span></button>
         <button class="btn need-member" x-show="a.update_available" @click="skip()" title="Don't offer this version; the next one is offered as usual">Skip this version</button>
@@ -21,6 +24,7 @@
       </div>
     </div>
   </div>
+  <div class="notice bad" x-show="a.run_state==='failing'" x-cloak style="margin-bottom:18px">{{template "i-alert"}}<div class="grow" x-text="a.run_detail"></div><button class="btn sm need-member" @click="openLogs()">See the log</button></div>
   <div class="progress" x-show="busy(a)" x-cloak style="margin-bottom:18px"><div></div></div>
   <div class="notice info" x-show="a.skipped_ref && a.skipped_ref===a.latest_ref && !a.held" x-cloak style="margin-bottom:18px">{{template "i-info"}}<div class="grow">You skipped <b x-text="a.latest_label"></b>. The next version will be offered as usual.</div><button class="btn sm need-member" @click="unskip()">Offer it again</button></div>
   <div class="notice warn" x-show="a.held" x-cloak style="margin-bottom:18px">{{template "i-alert"}}<div class="grow">Updates are on hold for this app: none are offered or installed automatically<span x-show="a.latest_ref && a.latest_ref!==a.installed_ref"> (<span x-text="a.latest_label"></span> is out)</span>.</div><button class="btn sm need-member" @click="setHeld(false)">Resume updates</button></div>
@@ -35,6 +39,8 @@
     <button :class="tab==='activity'&&'on'" @click="tab='activity'">Activity</button>
     <button :class="tab==='changes'&&'on'" @click="openChanges()" x-show="a.latest_ref && a.installed_ref && a.latest_ref!==a.installed_ref">What's new</button>
     <button :class="tab==='versions'&&'on'" @click="openVersions()" class="need-member" x-show="a.method!=='track'">Versions</button>
+    <button :class="tab==='logs'&&'on'" @click="openLogs()" class="need-member" x-show="manageable() && a.run_state!=='none'">Logs</button>
+    <button :class="tab==='snapshots'&&'on'" @click="openSnapshots()" class="need-member" x-show="a.method!=='track'">Snapshots</button>
     <button :class="tab==='settings'&&'on'" @click="tab='settings'" class="need-member">Settings</button>
     <button :class="tab==='remove'&&'on'" @click="tab='remove'" class="need-member">Remove</button>
   </div>
@@ -77,6 +83,21 @@
     </div>
   </div>
 
+  <div x-show="tab==='logs'" class="card pad" x-cloak>
+    <div class="row" style="margin-bottom:10px"><span class="small dim grow">The last 300 lines</span><button class="btn sm" @click="openLogs()" :disabled="logs===null">{{template "i-refresh"}}Refresh</button></div>
+    <div class="empty" x-show="logs===null"><span class="spinner"></span> Getting the log…</div>
+    <pre class="log" x-show="logs!==null" x-text="logs || 'Nothing has been written to the log.'"></pre>
+  </div>
+
+  <div x-show="tab==='snapshots'" class="card" x-cloak>
+    <div class="small dim" style="padding:14px 18px 4px">Saved before each update. Restoring puts the app and its data back the way they were then; anything written since is lost.</div>
+    <div class="empty" x-show="snapshots===null"><span class="spinner"></span> Looking…</div>
+    <div class="empty" x-show="snapshots && !snapshots.length">No snapshots yet. One is saved the next time this app is updated.</div>
+    <template x-for="n in (snapshots || [])" :key="n.id">
+      <div class="version-row"><span class="grow truncate" x-text="n.ref"></span><span class="tiny muted nowrap" x-text="size(n.size)"></span><span class="tiny muted nowrap" x-text="fmtDate(n.created)"></span><button class="btn sm" :disabled="busy(a)" @click="restore(n)">Restore</button></div>
+    </template>
+  </div>
+
   <div x-show="tab==='activity'" class="card">
     <template x-if="jobs.length===0"><div class="empty">No jobs yet.</div></template>
     <template x-for="j in jobs" :key="j.id">
@@ -116,6 +137,7 @@
     <div class="col mt">
       <label class="switch" x-show="a.method!=='track' || s.options.update_command.trim()"><input type="checkbox" x-model="s.auto_update"><span class="track"></span><span>Install updates automatically</span></label>
       <label class="switch"><input type="checkbox" x-model="s.notify"><span class="track"></span><span>Notify me about updates</span></label>
+      <label class="switch" x-show="a.method!=='track'"><input type="checkbox" x-model="s.options.no_snapshot"><span class="track"></span><span>Skip the snapshot before updates <span class="muted small">(faster, but a failed update can't be undone)</span></span></label>
       <label class="switch"><input type="checkbox" x-model="s.held"><span class="track"></span><span>Hold updates <span class="muted small">(offer and install none until turned off)</span></span></label>
     </div>
     <div class="col mt-l">

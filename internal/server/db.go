@@ -78,6 +78,11 @@ var migrations = []string{
 	ALTER TABLE jobs ADD COLUMN started_by TEXT NOT NULL DEFAULT '';
 	CREATE TABLE events (
 		id INTEGER PRIMARY KEY, at TEXT NOT NULL, user_label TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '');`,
+	// 0.7: run state of apps, and the owner's own GitHub repos.
+	`ALTER TABLE machines ADD COLUMN features TEXT NOT NULL DEFAULT '';
+	ALTER TABLE apps ADD COLUMN run_state TEXT NOT NULL DEFAULT '';
+	ALTER TABLE apps ADD COLUMN run_detail TEXT NOT NULL DEFAULT '';
+	CREATE TABLE mine_repos (full_name TEXT PRIMARY KEY, data TEXT NOT NULL, checked_at TEXT NOT NULL);`,
 }
 
 func openStore(path string) (*Store, error) {

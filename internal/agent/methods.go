@@ -19,7 +19,7 @@ import (
 // run carries out one job and returns where the app lives, for display.
 func (a *Agent) run(ctx context.Context, j *spec.Job, l *jobLog) (string, error) {
 	l.Printf("%s %s (%s) on %s", titleCase(j.Action), j.Repo, j.Method, hostname())
-	if j.Ref != "" && j.Action != spec.ActionUninstall {
+	if j.Ref != "" && j.Action != spec.ActionUninstall && j.Action != spec.ActionRestore {
 		l.Printf("Version: %s", j.Ref)
 	}
 	l.Printf("Folder: %s", j.Dir)
@@ -33,9 +33,16 @@ func (a *Agent) run(ctx context.Context, j *spec.Job, l *jobLog) (string, error)
 		l.Printf("Running the update command")
 		return j.Dir, runShell(ctx, l, j.Dir, jobEnv(j), j.Command)
 	}
+	if j.Action == spec.ActionRestore {
+		return j.Dir, a.restore(ctx, j, l, j.Snapshot)
+	}
 	if err := os.MkdirAll(j.Dir, 0o755); err != nil {
 		return "", err
 	}
+	return a.installSafely(ctx, j, l)
+}
+
+func (a *Agent) install(ctx context.Context, j *spec.Job, l *jobLog) (string, error) {
 	switch j.Method {
 	case spec.MethodCompose:
 		return a.installCompose(ctx, j, l)
@@ -539,6 +546,7 @@ func (a *Agent) uninstall(ctx context.Context, j *spec.Job, l *jobLog) error {
 		}
 	}
 	if j.RemoveData {
+		os.RemoveAll(a.snapshotDir(j.App))
 		if err := os.RemoveAll(j.Dir); err != nil {
 			return err
 		}

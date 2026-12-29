@@ -34,6 +34,9 @@ type fakeGitHub struct {
 	hits     map[string]int
 	badSum   map[string]bool // versions whose published checksum is wrong
 	pre      map[string]bool // versions that are pre-releases
+	// The owner's own repo, for the My GitHub page.
+	extraStars, pulls int
+	broken            bool
 }
 
 func tarball(t *testing.T, version string) []byte {
@@ -123,6 +126,39 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 				sum[0] ^= 0xff
 			}
 			fmt.Fprintf(w, "%x  tool-%s-linux-amd64.tar.gz\n%x  tool-%s-windows-amd64.zip\n", sum, v, sha256.Sum256(nil), v)
+		case strings.HasPrefix(r.URL.Path, "/repos/me/tool/tarball/"):
+			w.Write(tarball(t, strings.TrimPrefix(r.URL.Path, "/repos/me/tool/tarball/")))
+		case r.URL.Path == "/user":
+			reply(map[string]any{"login": "me"})
+		case r.URL.Path == "/user/repos" || r.URL.Path == "/users/me/repos":
+			mine := map[string]any{}
+			for k, v := range repo {
+				mine[k] = v
+			}
+			f.mu.Lock()
+			mine["stargazers_count"], mine["open_issues_count"] = 1234+f.extraStars, f.pulls
+			f.mu.Unlock()
+			reply([]any{mine, map[string]any{"full_name": "me/copy", "name": "copy", "fork": true}})
+		case r.URL.Path == "/repos/me/tool/pulls":
+			f.mu.Lock()
+			n := f.pulls
+			f.mu.Unlock()
+			list := []any{}
+			for i := 0; i < n; i++ {
+				list = append(list, map[string]any{"number": i + 1})
+			}
+			reply(list)
+		case r.URL.Path == "/repos/me/tool/actions/runs":
+			f.mu.Lock()
+			conclusion, id := "success", 1
+			if f.broken {
+				conclusion, id = "failure", 2
+			}
+			f.mu.Unlock()
+			reply(map[string]any{"workflow_runs": []any{map[string]any{"id": id, "name": "Tests", "status": "completed", "conclusion": conclusion, "html_url": "https://github.com/me/tool/actions/1"}}})
+		case strings.HasPrefix(r.URL.Path, "/repos/me/tool/traffic/"):
+			w.WriteHeader(http.StatusForbidden)
+			w.Write([]byte(`{"message":"Must have push access to repository"}`))
 		case strings.HasPrefix(r.URL.Path, "/dl/"):
 			v := strings.Split(r.URL.Path, "/")[2]
 			w.Write(tarball(t, v))

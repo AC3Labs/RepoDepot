@@ -1,17 +1,17 @@
-/* The Repo Depot — design system. Colours come from the logo: depot tan,
-   navy, cream. Dark is the default; light follows the same tokens. */
+/* The Repo Depot — design system. Colours come from the logo: depot tan and
+   cream on warm charcoal (no blue). Light follows the same tokens. */
 
 :root, [data-theme="dark"] {
-  --bg: #0e1117;
-  --bg-2: #12161e;
-  --surface: #171c25;
-  --surface-2: #1d2330;
-  --surface-3: #242b39;
-  --border: #252c39;
-  --border-2: #313949;
-  --text: #ece6da;
-  --text-2: #b3b8c3;
-  --muted: #7d8595;
+  --bg: #121110;
+  --bg-2: #171614;
+  --surface: #1c1a18;
+  --surface-2: #23211e;
+  --surface-3: #2c2925;
+  --border: #2e2b26;
+  --border-2: #3e3a33;
+  --text: #ede7db;
+  --text-2: #bdb6a9;
+  --muted: #8d867a;
   --accent: #c99243;
   --accent-hover: #ddA555;
   --accent-ink: #1b1306;
@@ -24,8 +24,8 @@
   --warn-soft: rgba(231, 184, 74, .14);
   --bad: #ef6a5e;
   --bad-soft: rgba(239, 106, 94, .13);
-  --info: #6cb0ff;
-  --info-soft: rgba(108, 176, 255, .13);
+  --info: #d8c9a8;
+  --info-soft: rgba(216, 201, 168, .13);
   --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 8px 24px rgba(0, 0, 0, .25);
   --shadow-lg: 0 24px 64px rgba(0, 0, 0, .55);
   --ring: 0 0 0 3px rgba(201, 146, 67, .35);
@@ -42,9 +42,9 @@
   --surface-3: #f1ece2;
   --border: #e5ddcd;
   --border-2: #d7ccb8;
-  --text: #1b2130;
-  --text-2: #475064;
-  --muted: #7a8193;
+  --text: #231f19;
+  --text-2: #544d42;
+  --muted: #827a6c;
   --accent: #b57a26;
   --accent-hover: #9c6618;
   --accent-ink: #fffaf0;
@@ -56,8 +56,8 @@
   --warn-soft: rgba(183, 134, 15, .13);
   --bad: #d1443a;
   --bad-soft: rgba(209, 68, 58, .1);
-  --info: #2f74d0;
-  --info-soft: rgba(47, 116, 208, .1);
+  --info: #75654a;
+  --info-soft: rgba(117, 101, 74, .12);
   --shadow: 0 1px 2px rgba(40, 30, 10, .06), 0 8px 24px rgba(40, 30, 10, .07);
   --shadow-lg: 0 24px 64px rgba(40, 30, 10, .2);
   --logo-dark: none;
@@ -348,7 +348,7 @@ kbd {
 .markdown [align="center"] { text-align: center; }
 
 /* ---- modal / drawer ---- */
-.overlay { position: fixed; inset: 0; background: rgba(5, 7, 10, .62); backdrop-filter: blur(3px); z-index: 50; display: flex; align-items: flex-start; justify-content: center; padding: 6vh 16px; overflow-y: auto; }
+.overlay { position: fixed; inset: 0; background: rgba(10, 9, 7, .62); backdrop-filter: blur(3px); z-index: 50; display: flex; align-items: flex-start; justify-content: center; padding: 6vh 16px; overflow-y: auto; }
 .modal { width: 100%; max-width: 560px; background: var(--surface); border: 1px solid var(--border-2); border-radius: 16px; box-shadow: var(--shadow-lg); }
 .modal.wide { max-width: 860px; }
 .modal-head { display: flex; align-items: center; gap: 12px; padding: 18px 22px; border-bottom: 1px solid var(--border); }
@@ -364,8 +364,8 @@ kbd {
 .os-ico svg { width: 19px; height: 19px; }
 
 /* ---- logs ---- */
-.log { background: #0a0d12; color: #d6dae2; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; font-family: ui-monospace, Consolas, monospace; font-size: .8rem; line-height: 1.55; max-height: 420px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
-[data-theme="light"] .log { background: #1b2130; }
+.log { background: #0d0c0b; color: #ddd8cd; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; font-family: ui-monospace, Consolas, monospace; font-size: .8rem; line-height: 1.55; max-height: 420px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+[data-theme="light"] .log { background: #2a2620; }
 .log .ok { color: #6fdc9c; } .log .bad { color: #ff8d83; } .log .cmd { color: #e8c07a; }
 .job { border-bottom: 1px solid var(--border); }
 .job:last-child { border-bottom: 0; }
@@ -442,3 +442,9 @@ kbd {
 .version-list { max-height: 360px; overflow-y: auto; }
 .suggest button.on { border-color: var(--accent-line); color: var(--accent); background: var(--accent-soft); }
 .suggest button svg { width: 13px; height: 13px; vertical-align: -2px; margin-right: 4px; }
+
+/* The light/dark button shows where you'd go: a sun in the dark, a moon in the light. */
+.theme-btn .to-dark { display: none; }
+[data-theme="light"] .theme-btn .to-dark { display: block; }
+[data-theme="light"] .theme-btn .to-light { display: none; }
+.guest > .theme-btn { position: fixed; top: 14px; right: 14px; }

@@ -59,6 +59,7 @@ type Server struct {
 	checker  Checker
 	tmpl     map[string]*template.Template
 	limiter  *loginLimiter
+	mine     mineState
 	seenBase atomic.Value // the address the app was last opened at, for links
 	static   http.Handler
 }
@@ -186,6 +187,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/users/{id}/role", admin(s.apiUserRole))
 	mux.HandleFunc("POST /api/users/{id}/delete", admin(s.apiDeleteUser))
 	mux.HandleFunc("POST /api/account", a(s.apiAccount))
+
+	mux.HandleFunc("POST /api/apps/{id}/control", member(s.apiControl))
+	mux.HandleFunc("GET /api/apps/{id}/logs", member(s.apiLogs))
+	mux.HandleFunc("GET /api/apps/{id}/snapshots", member(s.apiSnapshots))
+	mux.HandleFunc("POST /api/apps/{id}/restore", member(s.apiRestore))
+	mux.HandleFunc("POST /api/machines/{id}/ports", member(s.apiPorts))
+	mux.HandleFunc("GET /api/machines/{id}/scan", admin(s.apiScan))
+	mux.HandleFunc("POST /api/machines/{id}/adopt", admin(s.apiAdopt))
+	// Admins only: the owner's account can include private repos.
+	mux.HandleFunc("GET /mine", admin(s.pageMine))
+	mux.HandleFunc("GET /api/mine", admin(s.apiMine))
+	mux.HandleFunc("POST /api/mine/check", admin(s.apiMineCheck))
 
 	mux.HandleFunc("POST /hook/update", s.hookUpdate)
 	mux.HandleFunc("GET /agent/install.sh", s.agentScript("install.sh"))
