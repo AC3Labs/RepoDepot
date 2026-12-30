@@ -252,7 +252,9 @@ function discover(initial) {
       history.replaceState(null, "", url);
       const k = this.key(page);
       let cached = null;
-      try { cached = JSON.parse(sessionStorage.getItem(k) || "null"); } catch (e) { }
+      // A repo link is always asked afresh: it either opens or says why not.
+      const link = q.includes("/") && !q.includes(" ");
+      try { if (!link) cached = JSON.parse(sessionStorage.getItem(k) || "null"); } catch (e) { }
       if (cached) { this.apply(cached, page); return; }
       if (this.ctl) this.ctl.abort();
       this.ctl = new AbortController();
@@ -262,9 +264,15 @@ function discover(initial) {
         const res = await fetch("/api/search?" + new URLSearchParams({ q, sort: this.sort, page }), { headers: { Accept: "application/json" }, signal: this.ctl.signal });
         const data = await res.json();
         if (!res.ok) throw new Error(data.message || "Search failed");
-        try { sessionStorage.setItem(k, JSON.stringify(data)); } catch (e) { }
+        // Nothing found isn't worth remembering; it may be found next time.
+        try { if (data.items.length && !data.exact) sessionStorage.setItem(k, JSON.stringify(data)); } catch (e) { }
         this.apply(data, page);
-        if (data.exact) location.href = "/repo/" + data.exact;
+        if (data.exact) {
+          // Back should return to Discover, not bounce straight here again.
+          url.searchParams.delete("q");
+          history.replaceState(null, "", url);
+          location.href = "/repo/" + data.exact;
+        }
       } catch (e) {
         if (e.name !== "AbortError") { this.error = e.message; this.items = []; }
       }

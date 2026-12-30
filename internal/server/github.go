@@ -154,6 +154,11 @@ func (g *GitHub) save(key string, c *cached) {
 }
 
 func (g *GitHub) fetch(ctx context.Context, u, key, accept string, old *cached) (*cached, error) {
+	return g.request(ctx, u, key, accept, old, g.settings.Get("github_token"))
+}
+
+// request asks GitHub with the token given; "" asks without one.
+func (g *GitHub) request(ctx context.Context, u, key, accept string, old *cached, token string) (*cached, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, err
@@ -164,8 +169,8 @@ func (g *GitHub) fetch(ctx context.Context, u, key, accept string, old *cached) 
 	req.Header.Set("Accept", accept)
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	req.Header.Set("User-Agent", "TheRepoDepot/"+Version)
-	if t := g.settings.Get("github_token"); t != "" {
-		req.Header.Set("Authorization", "Bearer "+t)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	if old != nil && old.etag != "" {
 		req.Header.Set("If-None-Match", old.etag)
@@ -178,7 +183,9 @@ func (g *GitHub) fetch(ctx context.Context, u, key, accept string, old *cached) 
 		return nil, fmt.Errorf("couldn't reach GitHub: %w", err)
 	}
 	defer resp.Body.Close()
-	g.noteRate(resp)
+	if token != "" || g.settings.Get("github_token") == "" {
+		g.noteRate(resp) // the limit shown is the one that normally applies
+	}
 	if resp.StatusCode == http.StatusNotModified && old != nil {
 		c := &cached{etag: old.etag, status: old.status, body: old.body, fetched: time.Now()}
 		g.save(key, c)
@@ -190,6 +197,13 @@ func (g *GitHub) fetch(ctx context.Context, u, key, accept string, old *cached) 
 	}
 	limited := resp.StatusCode == 429 || resp.StatusCode == 403 && (resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != "" || strings.Contains(strings.ToLower(string(body)), "rate limit"))
 	if resp.StatusCode == 403 && !limited {
+		// Some owners refuse certain tokens (too long-lived, not approved)
+		// even for public repos that anyone may read without one.
+		if token != "" {
+			if c, err := g.request(ctx, u, key, accept, nil, ""); err == nil && c.status == http.StatusOK {
+				return c, nil
+			}
+		}
 		// Forbidden for another reason (a private repo the token can't
 		// see, a blocked repo): GitHub's own message says why.
 		c := &cached{status: resp.StatusCode, body: body, fetched: time.Now()}

@@ -303,6 +303,21 @@ func (s *Server) apiStatus(w http.ResponseWriter, r *http.Request) {
 
 var repoInput = regexp.MustCompile(`^(?:https?://)?(?:www\.)?(?:github\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?(?:[/#?].*)?$`)
 
+// pastedRepo reads q as owner/name or a link to a repo. link is true for a
+// GitHub web or clone address.
+func pastedRepo(q string) (full string, link bool) {
+	q = strings.Replace(q, "git@github.com:", "github.com/", 1)
+	link = strings.Contains(strings.ToLower(q), "github.com/")
+	if !link && (strings.Count(q, "/") != 1 || strings.Contains(q, " ")) {
+		return "", false
+	}
+	m := repoInput.FindStringSubmatch(q)
+	if m == nil || link && strings.EqualFold(m[1], "github.com") {
+		return "", false
+	}
+	return m[1] + "/" + m[2], link
+}
+
 type searchItem struct {
 	FullName    string   `json:"full_name"`
 	Owner       string   `json:"owner"`
@@ -323,10 +338,22 @@ func (s *Server) apiSearch(w http.ResponseWriter, r *http.Request) {
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	installed := s.installedCounts()
 	conv := func(rp Repo) searchItem { return toSearchItem(rp, installed) }
-	// A pasted link or owner/name goes straight to that repo.
-	if m := repoInput.FindStringSubmatch(q); m != nil && (strings.Contains(q, "github.com") || strings.Count(q, "/") == 1 && !strings.Contains(q, " ")) {
-		if rp, err := s.gh.Repo(r.Context(), m[1]+"/"+m[2], s.gh.minutes("cache_repo_minutes")); err == nil && (!rp.Private || userFrom(r).Can(RoleMember)) {
+	// A pasted link or owner/name goes straight to that repo. A link means
+	// that repo and nothing else, so if it can't be opened, say why.
+	if full, link := pastedRepo(q); full != "" {
+		rp, err := s.gh.Repo(r.Context(), full, s.gh.minutes("cache_repo_minutes"))
+		if err == nil && (!rp.Private || userFrom(r).Can(RoleMember)) {
 			writeJSON(w, 200, map[string]any{"total": 1, "items": []searchItem{conv(*rp)}, "exact": rp.FullName})
+			return
+		}
+		if link {
+			var ge *GitHubError
+			switch {
+			case err == nil || errors.As(err, &ge) && ge.Status == 404:
+				jsonError(w, 404, "There's no repo at "+full+" that can be opened. Check the link; a private repo needs a GitHub token that can see it.")
+			default:
+				jsonError(w, 502, "Couldn't open "+full+": "+err.Error())
+			}
 			return
 		}
 	}

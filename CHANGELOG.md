@@ -2,6 +2,15 @@
 
 Versioned as `release.feature.fix.patch`.
 
+## [0.7.1.2] - 2026-12-29
+
+### Fixed
+- Pasting a link to a repo opens it straight away. It could show "No repos
+  found" instead, and keep showing that for as long as the tab was open.
+- If a linked repo can't be opened, the reason from GitHub is shown.
+- Public repos still open when their owner refuses your GitHub token (for
+  example one that never expires).
+
 ## [0.7.1.1] - 2026-12-29
 
 ### Fixed
